@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a universal (Apple Silicon + Intel) KeyHaptics.app into ./build
+# Builds a universal (Apple Silicon + Intel) Sabina.app into ./build
 #
 # Optional environment:
 #   SIGN_IDENTITY  codesign identity (name or SHA-1 of a certificate). Default: ad-hoc ("-").
@@ -10,15 +10,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/KeyHaptics.app"
+APP="build/Sabina.app"
 SIGN="${SIGN_IDENTITY:--}"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
 
-swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift -o build/kh_arm
-swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift -o build/kh_x86
-lipo -create build/kh_arm build/kh_x86 -output "$APP/Contents/MacOS/KeyHaptics"
-rm build/kh_arm build/kh_x86
+swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift -o build/sabina_arm
+swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift -o build/sabina_x86
+lipo -create build/sabina_arm build/sabina_x86 -output "$APP/Contents/MacOS/Sabina"
+rm build/sabina_arm build/sabina_x86
 
 cp Info.plist "$APP/Contents/Info.plist"
 if [ -n "${VERSION:-}" ]; then

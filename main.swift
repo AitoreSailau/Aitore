@@ -191,7 +191,7 @@ final class Haptics {
     private var actuator: UnsafeMutableRawPointer?
     private var actuateFn: ActuateFn?
     private var devices: CFArray?                    // keeps the device refs alive for the touch callback
-    private let queue = DispatchQueue(label: "keyhaptics.haptics")
+    private let queue = DispatchQueue(label: "sabina.haptics")
     private var gen = 0
     private static let ids: [Int32] = [3, 4, 5, 6]   // light ... strong
     var hasPrivateActuator: Bool { actuator != nil }
@@ -300,7 +300,7 @@ final class Backlight {
     private let setSel = NSSelectorFromString("setBrightness:forKeyboard:")
     private let getSel = NSSelectorFromString("brightnessForKeyboard:")
     private var kbID: UInt64 = 1
-    private let queue = DispatchQueue(label: "keyhaptics.backlight")
+    private let queue = DispatchQueue(label: "sabina.backlight")
     private var gen = 0
     private var base: Float?
     var isAvailable: Bool { client != nil && setFn != nil && getFn != nil }
@@ -433,7 +433,7 @@ final class SettingsWindow {
     init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "KeyHaptics — Настройки"
+        window.title = "Sabina — Настройки"
         window.isReleasedWhenClosed = false
         build()
         window.center()

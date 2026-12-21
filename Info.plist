@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>KeyHaptics</string>
-  <key>CFBundleDisplayName</key><string>KeyHaptics</string>
+  <key>CFBundleName</key><string>Sabina</string>
+  <key>CFBundleDisplayName</key><string>Sabina</string>
   <key>CFBundleIdentifier</key><string>com.local.keyhaptics</string>
-  <key>CFBundleExecutable</key><string>KeyHaptics</string>
+  <key>CFBundleExecutable</key><string>Sabina</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.3</string>
   <key>CFBundleVersion</key><string>4</string>
