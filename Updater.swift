@@ -26,8 +26,8 @@ enum UpdateState: Equatable {
 final class Updater {
     struct Release { let version: String; let assetURL: URL }
 
-    static let defaultAPI = URL(string: "https://api.github.com/repos/AitoreSailau/Key-Haptics/releases/latest")!
-    static let defaultAssetPrefix = "https://github.com/AitoreSailau/Key-Haptics/releases/download/"
+    static let defaultAPI = URL(string: "https://api.github.com/repos/AitoreSailau/Sabina/releases/latest")!
+    static let defaultAssetPrefix = "https://github.com/AitoreSailau/Sabina/releases/download/"
     static let assetName = "Sabina.zip"
 
     private let apiURL: URL
