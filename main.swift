@@ -343,6 +343,15 @@ final class Backlight {
         }
     }
 
+    /// True when the backlight is at zero (turned off by the user or by ambient light), so there is nothing to dim
+    var isOff: Bool {
+        guard isAvailable, let client = client, let getFn = getFn else { return false }
+        return queue.sync {
+            let level = self.base ?? getFn(client, self.getSel, self.kbID)   // mid-fade: the level we return to
+            return level <= 0.01
+        }
+    }
+
     /// On quit, restore the original brightness if we are in the middle of a fade
     func restore() {
         guard isAvailable, let client = client, let setFn = setFn else { return }
@@ -639,13 +648,14 @@ final class SettingsWindow {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var retryTimer: Timer?
     private var settings: SettingsWindow?
     private var enabledItem: NSMenuItem!
     private var keysItem: NSMenuItem!
     private var inputMonitoringItem: NSMenuItem!
+    private var backlightItem: NSMenuItem!
     private var updateItem: NSMenuItem!
     private var autoUpdateItem: NSMenuItem!
     private var zoomMonitor: Any?
@@ -684,14 +694,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let info = [
             haptics.hasPrivateActuator ? "Вибрация: прямой доступ к трекпаду"
                                        : "Вибрация: fallback (только при касании трекпада)",
-            haptics.hasTouchDetection ? "Касание трекпада: определяется" : "Касание трекпада: недоступно",
-            backlight.isAvailable ? "Подсветка: доступна" : "Подсветка: недоступна"
+            haptics.hasTouchDetection ? "Касание трекпада: определяется" : "Касание трекпада: недоступно"
         ]
         for t in info {
             let i = NSMenuItem(title: t, action: nil, keyEquivalent: "")
             i.isEnabled = false
             menu.addItem(i)
         }
+        backlightItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        backlightItem.isEnabled = false
+        menu.addItem(backlightItem)
+        refreshBacklightItem()
         refreshKeysItem()
 
         menu.addItem(.separator())
@@ -706,6 +719,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.delegate = self
         statusItem.menu = menu
 
         // Look for a new release shortly after launch and then every 6 hours
@@ -736,6 +750,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ok = tapRef != nil
         keysItem.title = ok ? "Клавиши: слежение работает" : "Клавиши: нет доступа Input Monitoring"
         inputMonitoringItem.isHidden = ok
+    }
+
+    /// The backlight level changes with ambient light and the brightness keys, so read it each time the menu opens
+    private func refreshBacklightItem() {
+        if !backlight.isAvailable {
+            backlightItem.title = "Подсветка: недоступна"
+        } else if backlight.isOff {
+            backlightItem.title = "Подсветка: выключена — включите её, чтобы был эффект"
+        } else {
+            backlightItem.title = "Подсветка: работает"
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        refreshBacklightItem()
     }
 
     @objc private func openInputMonitoring() {
