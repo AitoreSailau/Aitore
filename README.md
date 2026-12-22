@@ -2,7 +2,7 @@
 
 # Aitore
 
-A macOS menu bar app that turns the notch into a Spotify player with karaoke, and makes your MacBook trackpad vibrate while you type.
+A macOS menu bar app that turns the notch into a music player with karaoke, and makes your MacBook trackpad vibrate while you type.
 
 **[Гид на русском →](docs/GUIDE.md)**
 
@@ -10,6 +10,7 @@ A macOS menu bar app that turns the notch into a Spotify player with karaoke, an
 
 ## Music
 
+- **Any player**: Spotify, Apple Music, Yandex Music, Tidal and others, and music in the browser. Videos, calls and podcasts are left out
 - **Island** around the notch: hover for seek, previous/next, like, shuffle and repeat, with an equalizer of the real sound. Colours come from the cover; size, buttons and colours are configurable
 - **Karaoke** window with synced lyrics from [LRCLIB](https://lrclib.net): resize it by any edge, click a line to jump to it, make the background fully transparent
 - **Themes** for the lyrics: snow on the letters and Santa hats for New Year songs are built in, others can be described in words (needs your own AI key) or set up by hand
@@ -70,19 +71,20 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 - If there is no vibration on keys, the menu shows **Keys: no Input Monitoring access** – grant it to Aitore (and keep the app in `/Applications`, not in Downloads). Granting access while the app runs makes it restart itself.
 - Backlight uses the private `CoreBrightness` `KeyboardBrightnessClient`. It can break on any macOS update, and it will not work if the backlight is off.
 - The player on the lock screen uses private `SkyLight` window server spaces, because macOS keeps ordinary windows below the lock screen. It can stop working with any macOS update; unlocking is not affected.
-- The equalizer uses a Core Audio process tap on Spotify only, and only while music plays. Nothing is recorded.
-- Song title, artist, album and length go to LRCLIB to find lyrics. With an AI key, voice phrases, recent commands, the current track and theme descriptions go to that provider.
+- Players other than Spotify and Apple Music are read from the system's Now Playing (private `MediaRemote`), through a script in the system's `osascript`, and only while something plays sound. It can stop working with a macOS update.
+- The equalizer uses a Core Audio process tap on the player only, and only while music plays. Nothing is recorded.
+- Song title, artist, album and length go to LRCLIB to find lyrics; title and artist go to Apple's public catalogue when a player gives no cover. With an AI key, voice phrases, recent commands, the current track and theme descriptions go to that provider.
 - Private APIs mean this app can't be shipped on the App Store.
 
 ## По-русски
 
 Подробный гид с картинками: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
-Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Aitore → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Aitore.dmg` из Releases, перетащи Aitore в «Программы» и дай доступ Input Monitoring.
+Menu bar приложение для Mac: музыкальный плеер у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Aitore → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Aitore.dmg` из Releases, перетащи Aitore в «Программы» и дай доступ Input Monitoring.
 
 ## Free and open source
 
-Aitore is free, and the source is open under the MIT license. No ads, no paid features. If you like it, you can [support the project on Boosty](https://boosty.to/aitur/donate).
+Aitore is free, and the source is open under the MIT license. No ads, no paid features. If you like it, you can [support the project on Boosty](https://boosty.to/aitur/donate) or with TON / USDT (TON network only): `UQDLMPb3A2GXQJRTVH95os8GgsoE2rp9cAPBl8CEzfjVMimm`
 
 **По-русски:** приложение бесплатное, исходный код открыт. Нет ни рекламы, ни платных функций. Если нравится, можно [поддержать проект на Boosty](https://boosty.to/aitur/donate).
 
