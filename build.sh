@@ -15,8 +15,8 @@ SIGN="${SIGN_IDENTITY:--}"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS"
 
-swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift Island.swift -o build/sabina_arm
-swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift Island.swift -o build/sabina_x86
+swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift Island.swift Lyrics.swift -o build/sabina_arm
+swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift Island.swift Lyrics.swift -o build/sabina_x86
 lipo -create build/sabina_arm build/sabina_x86 -output "$APP/Contents/MacOS/Sabina"
 rm build/sabina_arm build/sabina_x86
 

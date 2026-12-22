@@ -57,6 +57,8 @@ final class Spotify: ObservableObject {
     @Published private(set) var trackKey = 0              // changes with every track: drives the change animation
     @Published private(set) var forward = true            // direction of the change animation
     private var pendingID = ""
+    private var pendingAlbum = ""
+    @Published private(set) var album = ""
     private var commitTimer: Timer?
 
     private var trackID = ""
@@ -130,13 +132,13 @@ final class Spotify: ObservableObject {
           set t to current track
           return s & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (id of t) & linefeed & ¬
             ((duration of t) as string) & linefeed & ((player position) as string) & linefeed & ¬
-            (repeating as string) & linefeed & (shuffling as string) & linefeed & (artwork url of t)
+            (repeating as string) & linefeed & (shuffling as string) & linefeed & (artwork url of t) & linefeed & (album of t)
         end tell
         """
         guard let out = run(src) else { return }
         let f = out.components(separatedBy: "\n")
         running = true
-        guard f.count >= 9 else { playing = false; title = ""; return }
+        guard f.count >= 10 else { playing = false; title = ""; return }
         func num(_ s: String) -> Double { Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
         playing = f[0] == "playing"
         duration = num(f[4]) / 1000
@@ -145,8 +147,10 @@ final class Spotify: ObservableObject {
         shuffling = f[7] == "true"
         if f[3] == trackID || f[3] == pendingID {
             title = f[1]; artist = f[2]
+            if f[3] == trackID { album = f[9] } else { pendingAlbum = f[9] }
             return
         }
+        pendingAlbum = f[9]
         // New track: wait for its artwork (at most 0.8 s) so cover, text and colour change together
         pendingID = f[3]
         let id = f[3], name = f[1], by = f[2], url = f[8]
@@ -167,6 +171,7 @@ final class Spotify: ObservableObject {
         withAnimation(first ? nil : .spring(response: 0.5, dampingFraction: 0.82)) {
             trackID = id
             title = name; artist = by
+            album = pendingAlbum
             likedPressed = false
             if image != nil || url != artworkURL { artwork = image }
             artworkURL = url
@@ -519,6 +524,7 @@ final class Spectrum {
 
 final class IslandModel: ObservableObject {
     let spotify = Spotify()
+    lazy var lyricsWindow = LyricsWindow(spotify: spotify)
     @Published var expanded = false
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
     private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
@@ -782,6 +788,27 @@ struct IconButton: View {
     }
 }
 
+/// "TT" button that opens the lyrics window
+struct LyricsButton: View {
+    let color: Color
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Text("TT")
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .tracking(-0.5)
+                .foregroundColor(color)
+                .frame(width: 32, height: 28)
+                .background(Circle().fill(color.opacity(hover ? 0.16 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Текст песни")
+    }
+}
+
 struct ProgressBar: View {
     @ObservedObject var spotify: Spotify
     @State private var dragValue: Double?
@@ -919,6 +946,7 @@ struct IslandView: View {
                 HStack(spacing: 2) {
                     IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
                                tint: spotify.likedPressed ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.like() }
+                    LyricsButton(color: spotify.accent) { model.lyricsWindow.toggle() }
                     Spacer()
                     IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleShuffle() }
                     IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleRepeat() }

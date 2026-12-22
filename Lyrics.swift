@@ -1,0 +1,341 @@
+import Cocoa
+import SwiftUI
+import Combine
+
+// MARK: - Lyrics
+//
+// Lyrics of the Spotify track from LRCLIB (lrclib.net: free, no key). Synced lyrics highlight the
+// line being sung. Nothing is fetched while the lyrics window is closed.
+
+var lyricsOpacity: Double = UserDefaults.standard.object(forKey: "lyricsOpacity") as? Double ?? 0.85 {
+    didSet { UserDefaults.standard.set(lyricsOpacity, forKey: "lyricsOpacity") }
+}
+var lyricsFontSize: Double = UserDefaults.standard.object(forKey: "lyricsFontSize") as? Double ?? 20 {
+    didSet { UserDefaults.standard.set(lyricsFontSize, forKey: "lyricsFontSize") }
+}
+
+final class Lyrics: ObservableObject {
+    struct Line: Identifiable, Equatable {
+        let id: Int
+        let time: Double      // seconds; -1 for plain (unsynced) lyrics
+        let text: String
+    }
+    enum State: Equatable { case idle, loading, notFound, failed, ready }
+
+    @Published private(set) var lines: [Line] = []
+    @Published private(set) var synced = false
+    @Published private(set) var state: State = .idle
+    @Published private(set) var current = -1       // index of the line being sung
+
+    private var key = ""
+    private var cache: [String: ([Line], Bool)] = [:]
+    private var task: URLSessionDataTask?
+    private var ticker: Timer?
+
+    func load(title: String, artist: String, album: String, duration: Double) {
+        let k = "\(artist)\u{1}\(title)"
+        guard k != key else { return }
+        key = k
+        task?.cancel()
+        current = -1
+        guard !title.isEmpty else { lines = []; state = .idle; return }
+        if let c = cache[k] { lines = c.0; synced = c.1; state = c.0.isEmpty ? .notFound : .ready; return }
+        lines = []; state = .loading
+
+        var q = URLComponents(string: "https://lrclib.net/api/get")!
+        q.queryItems = [
+            URLQueryItem(name: "track_name", value: title),
+            URLQueryItem(name: "artist_name", value: artist),
+            URLQueryItem(name: "album_name", value: album),
+            URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
+        ]
+        fetch(q.url!, key: k) { [weak self] found in
+            guard let self = self, !found, self.key == k else { return }
+            // No exact match (other album or length): search by title and artist
+            var s = URLComponents(string: "https://lrclib.net/api/search")!
+            s.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
+            self.fetch(s.url!, key: k) { [weak self] found in
+                guard let self = self, !found, self.key == k else { return }
+                self.cache[k] = ([], false)
+                self.state = .notFound
+            }
+        }
+    }
+
+    /// `done(true)` when lyrics were found and shown
+    private func fetch(_ url: URL, key k: String, done: @escaping (Bool) -> Void) {
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        req.setValue("Sabina/\(v)", forHTTPHeaderField: "User-Agent")
+        task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            DispatchQueue.main.async {
+                guard let self = self, self.key == k else { return }
+                if (error as? URLError)?.code == .cancelled { return }
+                if error != nil || (code != 200 && code != 404) { self.state = .failed; return }
+                // /get returns one object, /search a list: prefer an entry with synced lyrics
+                let items = (json as? [[String: Any]]) ?? ((json as? [String: Any]).map { [$0] } ?? [])
+                let pick = items.first { ($0["syncedLyrics"] as? String)?.isEmpty == false }
+                    ?? items.first { ($0["plainLyrics"] as? String)?.isEmpty == false }
+                guard let item = pick else { done(false); return }
+                if let lrc = item["syncedLyrics"] as? String, !lrc.isEmpty {
+                    self.lines = Lyrics.parse(lrc); self.synced = true
+                } else {
+                    let plain = item["plainLyrics"] as? String ?? ""
+                    self.lines = plain.components(separatedBy: "\n").enumerated().map { Line(id: $0, time: -1, text: $1) }
+                    self.synced = false
+                }
+                if self.cache.count > 40 { self.cache.removeAll() }
+                self.cache[k] = (self.lines, self.synced)
+                self.state = self.lines.isEmpty ? .notFound : .ready
+                done(!self.lines.isEmpty)
+            }
+        }
+        task?.resume()
+    }
+
+    /// "[01:23.45] text" lines; a line may carry several time tags
+    static func parse(_ lrc: String) -> [Line] {
+        var out: [(Double, String)] = []
+        for raw in lrc.components(separatedBy: "\n") {
+            var rest = Substring(raw)
+            var times: [Double] = []
+            while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+                let tag = rest[rest.index(after: rest.startIndex)..<close]
+                let parts = tag.split(separator: ":")
+                if parts.count == 2, let m = Double(parts[0]), let s = Double(parts[1]) { times.append(m * 60 + s) }
+                rest = rest[rest.index(after: close)...]
+            }
+            let text = rest.trimmingCharacters(in: .whitespaces)
+            for t in times { out.append((t, text)) }
+        }
+        return out.sorted { $0.0 < $1.0 }.enumerated().map { Line(id: $0, time: $1.0, text: $1.1) }
+    }
+
+    /// Follows the playback position 4 times a second, only while the window is open and music plays
+    func follow(_ spotify: Spotify, active: Bool) {
+        ticker?.invalidate(); ticker = nil
+        guard active, synced else { return }
+        let tick = { [weak self, weak spotify] in
+            guard let self = self, let sp = spotify else { return }
+            let pos = sp.currentPosition + 0.25        // show the line a moment before it is sung
+            var idx = -1
+            for (i, l) in self.lines.enumerated() { if l.time <= pos { idx = i } else { break } }
+            if idx != self.current { self.current = idx }
+        }
+        tick()
+        if spotify.playing {
+            ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in tick() }
+        }
+    }
+}
+
+// MARK: Lyrics view
+
+struct LyricsView: View {
+    @ObservedObject var spotify: Spotify
+    @ObservedObject var lyrics: Lyrics
+    @State private var opacity = lyricsOpacity
+    @State private var fontSize = lyricsFontSize
+    @State private var hover = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            // Frosted glass tinted with the artwork colour; the opacity slider fades both
+            Blur()
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .opacity(opacity)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(colors: [spotify.accent.opacity(0.55), Color.black.opacity(0.85)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .opacity(opacity)
+                .animation(.easeInOut(duration: 0.5), value: spotify.accent)
+
+            VStack(spacing: 0) {
+                header
+                content
+            }
+        }
+        .onHover { hover = $0 }
+        .frame(minWidth: 260, minHeight: 200)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Artwork(image: spotify.artwork, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(spotify.title).font(.system(size: 13, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                Text(spotify.artist).font(.system(size: 11)).foregroundColor(.white.opacity(0.6)).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .trailing) {
+            // Controls float over the title while the mouse is over the window
+            HStack(spacing: 4) {
+                Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundColor(spotify.accent)
+                Slider(value: $opacity, in: 0.15...1)
+                    .controlSize(.mini)
+                    .frame(width: 70)
+                    .onChange(of: opacity) { lyricsOpacity = $0 }
+                IconButton(symbol: "textformat.size.smaller", size: 11, tint: spotify.accent) {
+                    fontSize = max(12, fontSize - 2); lyricsFontSize = fontSize
+                }
+                IconButton(symbol: "textformat.size.larger", size: 11, tint: spotify.accent) {
+                    fontSize = min(48, fontSize + 2); lyricsFontSize = fontSize
+                }
+            }
+            .padding(.leading, 8)
+            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .opacity(hover ? 1 : 0)
+            .animation(.easeInOut(duration: 0.2), value: hover)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 30)       // room for the close button of the transparent title bar
+        .padding(.bottom, 8)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch lyrics.state {
+        case .ready:
+            lines
+        case .loading:
+            message("Ищу текст…")
+        case .notFound:
+            message("Текст этой песни не найден")
+        case .failed:
+            message("Нет связи с LRCLIB")
+        case .idle:
+            message("Ничего не играет")
+        }
+    }
+
+    private func message(_ t: String) -> some View {
+        Text(t).font(.system(size: 14, weight: .medium)).foregroundColor(.white.opacity(0.6))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var lines: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: fontSize * 0.55) {
+                    Color.clear.frame(height: 20)
+                    ForEach(lyrics.lines) { line in
+                        let isCurrent = line.id == lyrics.current
+                        let past = lyrics.synced && line.id < lyrics.current
+                        Text(line.text.isEmpty ? "♪" : line.text)
+                            .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                            .foregroundColor(isCurrent ? .white : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) : 0.85))
+                            .shadow(color: isCurrent ? spotify.accent.opacity(0.8) : .clear, radius: 10)
+                            .scaleEffect(isCurrent ? 1.04 : 1, anchor: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(line.id)
+                            .onTapGesture { if lyrics.synced { spotify.seek(line.time) } }
+                    }
+                    Color.clear.frame(height: 80)
+                }
+                .padding(.horizontal, 20)
+                .animation(.spring(response: 0.45, dampingFraction: 0.8), value: lyrics.current)
+            }
+            .onChange(of: lyrics.current) { idx in
+                guard idx >= 0 else { return }
+                withAnimation(.spring(response: 0.6, dampingFraction: 0.9)) { proxy.scrollTo(idx, anchor: .center) }
+            }
+            .onAppear {
+                if lyrics.current >= 0 { proxy.scrollTo(lyrics.current, anchor: .center) }
+            }
+        }
+    }
+}
+
+// MARK: Lyrics window
+
+final class LyricsWindow: NSObject, NSWindowDelegate {
+    let lyrics = Lyrics()
+    private let spotify: Spotify
+    private var panel: NSPanel?
+    private var bag: [AnyCancellable] = []
+
+    var isOpen: Bool { panel?.isVisible == true }
+
+    init(spotify: Spotify) {
+        self.spotify = spotify
+        super.init()
+        // New track, play/pause or seek: reload and re-follow, but only while the window is open
+        spotify.$trackKey.combineLatest(spotify.$playing)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in self?.sync() }
+            .store(in: &bag)
+        lyrics.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            DispatchQueue.main.async { self?.follow() }
+        }.store(in: &bag)
+    }
+
+    func toggle() { isOpen ? close() : open() }
+
+    func open() {
+        if panel == nil { make() }
+        panel?.orderFrontRegardless()
+        sync()
+    }
+
+    func close() {
+        panel?.orderOut(nil)
+        lyrics.follow(spotify, active: false)
+    }
+
+    private func make() {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 440),
+                        styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+        p.titlebarAppearsTransparent = true
+        p.titleVisibility = .hidden
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isMovableByWindowBackground = true
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.minSize = NSSize(width: 260, height: 200)
+        p.delegate = self
+        p.contentView = NSHostingView(rootView: LyricsView(spotify: spotify, lyrics: lyrics))
+        p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        p.standardWindowButton(.zoomButton)?.isHidden = true
+        if !p.setFrameUsingName("SabinaLyrics") {
+            if let s = NSScreen.main?.visibleFrame {
+                p.setFrameOrigin(NSPoint(x: s.maxX - 360, y: s.maxY - 470))
+            }
+        }
+        p.setFrameAutosaveName("SabinaLyrics")
+        panel = p
+    }
+
+    private func sync() {
+        guard isOpen else { return }
+        lyrics.load(title: spotify.title, artist: spotify.artist, album: spotify.album, duration: spotify.duration)
+        follow()
+    }
+
+    private func follow() {
+        lyrics.follow(spotify, active: isOpen)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        lyrics.follow(spotify, active: false)
+    }
+}
+
+/// Behind-window blur, like system HUD panels
+struct Blur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
