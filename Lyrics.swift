@@ -17,10 +17,16 @@ final class LyricsPrefs: ObservableObject {
     /// The line being sung in the artwork colour instead of white
     @Published var accentLine = d.bool(forKey: "lyricsAccentLine") { didSet { Self.d.set(accentLine, forKey: "lyricsAccentLine") } }
     @Published var onTop = d.object(forKey: "lyricsOnTop") as? Bool ?? true { didSet { Self.d.set(onTop, forKey: "lyricsOnTop") } }
+    /// Corner radius of the window; 0 is square
+    @Published var corner = d.object(forKey: "lyricsCorner") as? Double ?? 10 { didSet { Self.d.set(corner, forKey: "lyricsCorner") } }
+    /// 0...1: glow of the line being sung
+    @Published var glow = d.object(forKey: "lyricsGlow") as? Double ?? 0.5 { didSet { Self.d.set(glow, forKey: "lyricsGlow") } }
+    /// No background at all: only the glowing text is on screen
+    var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; onTop = true; offsetMs = 0 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; onTop = true; corner = 10; glow = 0.5; offsetMs = 0 }
 }
 
 final class Lyrics: ObservableObject {
@@ -146,25 +152,30 @@ struct LyricsView: View {
     @ObservedObject var spotify: Spotify
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var prefs = LyricsPrefs.shared
+    let close: () -> Void
     @State private var hover = false
+
+    /// With no background the mouse brings a faint one back, so that the window can be moved and resized
+    private var background: Double { prefs.textOnly ? (hover ? 0.35 : 0) : prefs.opacity }
 
     var body: some View {
         ZStack(alignment: .top) {
             // Frosted glass tinted with the artwork colour; the opacity slider fades both
-            Blur()
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .opacity(prefs.opacity)
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            Blur(radius: prefs.corner)
+                .opacity(background)
+            RoundedRectangle(cornerRadius: prefs.corner, style: .circular)
                 .fill(LinearGradient(colors: [spotify.accent.opacity(0.55), Color.black.opacity(0.85)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .opacity(prefs.opacity)
+                .opacity(background)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
 
             VStack(spacing: 0) {
                 header
+                    .opacity(prefs.textOnly && !hover ? 0 : 1)
                 content
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: background)
         .onHover { hover = $0 }
         .frame(minWidth: 260, minHeight: 200)
     }
@@ -182,7 +193,7 @@ struct LyricsView: View {
             // Controls float over the title while the mouse is over the window
             HStack(spacing: 4) {
                 Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundColor(spotify.accent)
-                Slider(value: $prefs.opacity, in: 0.15...1)
+                Slider(value: $prefs.opacity, in: 0...1)
                     .controlSize(.mini)
                     .frame(width: 70)
                 IconButton(symbol: "textformat.size.smaller", size: 11, tint: spotify.accent) {
@@ -191,6 +202,8 @@ struct LyricsView: View {
                 IconButton(symbol: "textformat.size.larger", size: 11, tint: spotify.accent) {
                     prefs.fontSize = min(48, prefs.fontSize + 2)
                 }
+                IconButton(symbol: "xmark", size: 11, tint: spotify.accent, action: close)
+                    .help("Закрыть")
             }
             .padding(.leading, 8)
             .background(Capsule().fill(Color.black.opacity(0.55)))
@@ -198,8 +211,9 @@ struct LyricsView: View {
             .animation(.easeInOut(duration: 0.2), value: hover)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 30)       // room for the close button of the transparent title bar
+        .padding(.top, 14)
         .padding(.bottom, 8)
+        .background(WindowDragArea())
     }
 
     @ViewBuilder private var content: some View {
@@ -230,10 +244,15 @@ struct LyricsView: View {
                     ForEach(lyrics.lines) { line in
                         let isCurrent = line.id == lyrics.current
                         let past = lyrics.synced && line.id < lyrics.current
+                        // Without timing there is no current line: the whole text glows softly
+                        let glow = isCurrent ? prefs.glow : lyrics.synced ? 0 : prefs.glow * 0.5
                         Text(line.text.isEmpty ? "♪" : line.text)
                             .font(.system(size: prefs.fontSize, weight: .bold, design: .rounded))
-                            .foregroundColor(isCurrent ? (prefs.accentLine ? spotify.accent : .white) : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) : 0.85))
-                            .shadow(color: isCurrent ? spotify.accent.opacity(0.8) : .clear, radius: 10)
+                            .foregroundColor(isCurrent ? (prefs.accentLine ? spotify.accent : .white) : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85))
+                            .shadow(color: spotify.accent.opacity(min(1, 1.6 * glow)), radius: 20 * glow)
+                            .shadow(color: spotify.accent.opacity(glow), radius: 44 * glow)
+                            // Keeps the text readable over a light desktop when the background fades
+                            .shadow(color: .black.opacity(0.75 * (1 - prefs.opacity)), radius: 2)
                             .scaleEffect(isCurrent ? 1.04 : 1, anchor: prefs.centered ? .center : .leading)
                             .multilineTextAlignment(prefs.centered ? .center : .leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -275,6 +294,10 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.sync() }
             .store(in: &bag)
+        // The window has its own opacity slider too; a shadow around bare text would look like dirt
+        LyricsPrefs.shared.$opacity.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            DispatchQueue.main.async { self?.panel?.hasShadow = !LyricsPrefs.shared.textOnly }
+        }.store(in: &bag)
         lyrics.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async { self?.follow() }
         }.store(in: &bag)
@@ -295,13 +318,12 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
 
     private func make() {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 440),
-                        styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+                        // Borderless: a titled window has its own corners and a close button
+                        styleMask: [.borderless, .resizable, .nonactivatingPanel],
                         backing: .buffered, defer: false)
-        p.titlebarAppearsTransparent = true
-        p.titleVisibility = .hidden
         p.isOpaque = false
         p.backgroundColor = .clear
-        p.hasShadow = true
+        p.hasShadow = !LyricsPrefs.shared.textOnly
         p.isMovableByWindowBackground = true
         p.level = LyricsPrefs.shared.onTop ? .floating : .normal
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -309,9 +331,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.minSize = NSSize(width: 260, height: 200)
         p.delegate = self
-        p.contentView = NSHostingView(rootView: LyricsView(spotify: spotify, lyrics: lyrics))
-        p.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        p.standardWindowButton(.zoomButton)?.isHidden = true
+        p.contentView = NSHostingView(rootView: LyricsView(spotify: spotify, lyrics: lyrics) { [weak self] in self?.close() })
         if !p.setFrameUsingName("SabinaLyrics") {
             if let s = NSScreen.main?.visibleFrame {
                 p.setFrameOrigin(NSPoint(x: s.maxX - 360, y: s.maxY - 470))
@@ -325,6 +345,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
     func applyPrefs() {
         panel?.level = LyricsPrefs.shared.onTop ? .floating : .normal
         if isOpen { follow() }
+        DispatchQueue.main.async { self.panel?.invalidateShadow() }      // the shadow follows the corners
     }
 
     private func sync() {
@@ -344,6 +365,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
 
 /// Behind-window blur, like system HUD panels
 struct Blur: NSViewRepresentable {
+    var radius: Double
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
         v.material = .hudWindow
@@ -351,5 +373,28 @@ struct Blur: NSViewRepresentable {
         v.state = .active
         return v
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+    /// Blur of what is behind the window is cut by a mask image, not by layer clipping
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {
+        let r = CGFloat(radius)
+        guard r > 0 else { v.maskImage = nil; return }
+        let side = 2 * r + 1
+        let img = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        v.maskImage = img
+    }
+}
+
+/// Dragging this area moves the window
+struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ v: DragView, context: Context) {}
 }

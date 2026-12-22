@@ -984,24 +984,30 @@ struct IslandView: View {
     @ObservedObject var voice: VoiceAssistant
     @ObservedObject var prefs = IslandPrefs.shared
     let notch: CGSize
+    /// Set in the settings: always shows this state, with sample text when nothing is playing
+    var example: Bool?
+
+    private var isExpanded: Bool { example ?? model.expanded }
+    private var title: String { example != nil && spotify.title.isEmpty ? "Название песни" : spotify.title }
+    private var artist: String { example != nil && spotify.artist.isEmpty ? "Исполнитель" : spotify.artist }
 
     private var collapsedSize: CGSize { prefs.collapsedSize(notch: notch) }
-    private var size: CGSize { model.expanded ? prefs.expandedSize(notch: notch) : collapsedSize }
-    private var radius: CGFloat { model.expanded ? 28 : collapsedSize.height * 0.4 }
+    private var size: CGSize { isExpanded ? prefs.expandedSize(notch: notch) : collapsedSize }
+    private var radius: CGFloat { isExpanded ? 28 : collapsedSize.height * 0.4 }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 IslandShape(radius: radius).fill(Color.black)
-                if model.expanded { expanded.transition(.opacity) } else { collapsed.transition(.opacity) }
+                if isExpanded { expanded.transition(.opacity) } else { collapsed.transition(.opacity) }
             }
             .frame(width: size.width, height: size.height)
             .clipShape(IslandShape(radius: radius))
-            .shadow(color: .black.opacity(model.expanded ? 0.45 : 0), radius: 14, y: 6)
+            .shadow(color: .black.opacity(isExpanded ? 0.45 : 0), radius: 14, y: 6)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.expanded)
+        .animation(.spring(response: 0.38, dampingFraction: 0.78), value: isExpanded)
     }
 
     /// New cover and text slide in from the side the music moved to, the old ones slide out the other way
@@ -1074,8 +1080,8 @@ struct IslandView: View {
                 .help("Открыть в Spotify")
                 ZStack(alignment: .leading) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(spotify.title).font(.system(size: 14 * text, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                        Text(spotify.artist).font(.system(size: 12 * text)).foregroundColor(.gray).lineLimit(1)
+                        Text(title).font(.system(size: 14 * text, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                        Text(artist).font(.system(size: 12 * text)).foregroundColor(.gray).lineLimit(1)
                     }
                     .id(spotify.trackKey)
                     .transition(textChange)
@@ -1127,9 +1133,7 @@ final class IslandController {
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     private var bag: [Any] = []
-    private var notch = CGSize(width: 200, height: 32)
-    private var previewing = false
-    private var previewTimer: Timer?
+    private(set) var notch = CGSize(width: 200, height: 32)
     private var screenFrame = NSRect.zero
     /// Window size: the expanded island (the wider state) plus room for its shadow and spring
     private var canvas: CGSize {
@@ -1204,24 +1208,17 @@ final class IslandController {
                                width: c.width, height: c.height), display: true)
     }
 
-    /// Called by the settings: applies the new size and shows that state of the island for a moment
-    func preview(expanded: Bool) {
-        guard panel?.isVisible == true else { return }
-        placePanel()
-        previewing = true
-        model.expanded = expanded
-        previewTimer?.invalidate()
-        previewTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
-            self?.previewing = false
-            self?.mouseMoved()
-        }
+    /// Called by the settings after a size change
+    func applySize() {
+        if panel?.isVisible == true { placePanel() }
     }
 
     /// The black area on screen right now, in screen coordinates
     private func visibleRect() -> NSRect {
         let p = IslandPrefs.shared
         let s = model.expanded ? p.expandedSize(notch: notch) : p.collapsedSize(notch: notch)
-        return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height)
+        // 2 pt past the top edge: a mouse pushed against it is exactly at maxY, which a rect doesn't contain
+        return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height + 2)
     }
 
     /// Mouse-move events, not a timer: costs nothing while the mouse is still
@@ -1242,7 +1239,6 @@ final class IslandController {
     }
 
     private func mouseMoved() {
-        guard !previewing else { return }
         let pt = NSEvent.mouseLocation
         let inside = visibleRect().insetBy(dx: model.expanded ? -8 : 0, dy: model.expanded ? -8 : 0).contains(pt)
         // Stay open while a voice command is heard or answered

@@ -1,3 +1,4 @@
+import SwiftUI
 import Cocoa
 import ApplicationServices
 
@@ -438,11 +439,16 @@ final class ClosureTarget: NSObject {
 final class SettingsWindow {
     let window: NSWindow
     private var targets: [ClosureTarget] = []
+    private var selected = 1
+    private let example = IslandExampleState()
 
     init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
-                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
         window.title = "Sabina — Настройки"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         build()
         window.center()
@@ -578,16 +584,16 @@ final class SettingsWindow {
         holder.addSubview(content)
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: holder.topAnchor),
-            content.leadingAnchor.constraint(equalTo: holder.leadingAnchor)
+            content.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: holder.bottomAnchor)
         ])
         return (holder, content.fittingSize)
     }
 
     private func rebuild() {
-        let tab = (window.contentView as? NSTabView).flatMap { t in t.selectedTabViewItem.map { t.indexOfTabViewItem($0) } } ?? 0
         targets.removeAll()
         build()
-        (window.contentView as? NSTabView)?.selectTabViewItem(at: tab)
     }
 
     private func header(_ text: String) -> NSTextField {
@@ -650,8 +656,6 @@ final class SettingsWindow {
         ])
 
         // Tab 5: music island
-        let ih = NSTextField(labelWithString: "Музыкальный островок")
-        ih.font = NSFont.boldSystemFont(ofSize: 14)
         let islandOn = NSButton(checkboxWithTitle: "Показывать островок у выреза экрана", target: nil, action: nil)
         islandOn.state = islandEnabled ? .on : .off
         bind(islandOn) { island?.setEnabled(islandOn.state == .on) }
@@ -663,15 +667,25 @@ final class SettingsWindow {
             island?.model.update()
         }
         let ip = IslandPrefs.shared
+        // The example switches to the state that is being changed
+        let showIsland = { [example] (expanded: Bool) in
+            if example.expanded != expanded { example.expanded = expanded }
+            island?.applySize()
+        }
+        var exampleViews: [NSView] = []
+        if let isl = island {
+            let v = NSHostingView(rootView: IslandExample(state: example, model: isl.model, notch: isl.notch))
+            v.widthAnchor.constraint(equalToConstant: IslandExample.size.width).isActive = true
+            exampleViews = [v]
+        }
         let resetIsland = NSButton(title: "Вернуть как было", target: nil, action: nil)
         bind(resetIsland) { [weak self] in
             ip.reset()
-            island?.preview(expanded: true)
+            showIsland(true)
             DispatchQueue.main.async { self?.rebuild() }     // not while this button's action is running
         }
-        let music = page([
+        let music = page(exampleViews + [
             vstack([
-                ih,
                 note("Показывает, что играет в Spotify. Наведите мышь — откроется плеер."),
                 islandOn,
                 labelRow("Эквалайзер", eq),
@@ -685,19 +699,19 @@ final class SettingsWindow {
             vstack([
                 header("Свёрнутый"),
                 labelRow("Ширина по бокам выреза", slider(IslandPrefs.earRange.lowerBound, IslandPrefs.earRange.upperBound, ip.ear, unit: " pt") {
-                    ip.ear = $0; island?.preview(expanded: false)
+                    ip.ear = $0; showIsland(false)
                 }),
                 labelRow("Высота ниже выреза", slider(IslandPrefs.extraRange.lowerBound, IslandPrefs.extraRange.upperBound, ip.extra, unit: " pt") {
-                    ip.extra = $0; island?.preview(expanded: false)
+                    ip.extra = $0; showIsland(false)
                 }),
                 header("Раскрытый"),
                 labelRow("Ширина", slider(IslandPrefs.widthRange.lowerBound, IslandPrefs.widthRange.upperBound, ip.width, unit: " pt") {
-                    ip.width = $0; island?.preview(expanded: true)
+                    ip.width = $0; showIsland(true)
                 }),
                 labelRow("Высота", slider(IslandPrefs.heightRange.lowerBound, IslandPrefs.heightRange.upperBound, ip.height, unit: " pt") {
-                    ip.height = $0; island?.preview(expanded: true)
+                    ip.height = $0; showIsland(true)
                 }),
-                note("Меняйте, пока в Spotify есть трек: островок сразу покажет результат.\nЕсли кнопки не помещаются, он сам станет чуть шире."),
+                note("Пример наверху меняется сразу. Если кнопки не помещаются, островок сам станет шире."),
             ]),
             separator(),
             vstack([header("Кнопки")] + IslandButton.allCases.map { b in
@@ -706,12 +720,12 @@ final class SettingsWindow {
                 side.selectItem(at: ip.side(b).rawValue)
                 bind(side) { [unowned side] in
                     ip.setSide(b, IslandButton.Side(rawValue: side.indexOfSelectedItem) ?? b.defaultSide)
-                    island?.preview(expanded: true)
+                    showIsland(true)
                 }
                 return labelRow(b.title, side)
             } + [
                 labelRow("Размер кнопок", slider(IslandPrefs.scaleRange.lowerBound, IslandPrefs.scaleRange.upperBound, ip.buttonScale, unit: " %") {
-                    ip.buttonScale = $0; island?.preview(expanded: true)
+                    ip.buttonScale = $0; showIsland(true)
                 }),
                 resetIsland,
             ])
@@ -737,7 +751,10 @@ final class SettingsWindow {
                 note("Открывается кнопкой TT в островке. Размер окна меняется мышью за край."),
                 openLyrics,
                 labelRow("Размер текста", slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
-                labelRow("Непрозрачность фона", slider(15, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
+                labelRow("Непрозрачность фона", slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
+                note("0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки."),
+                labelRow("Свечение строки", slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
+                labelRow("Скругление углов", slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow("Выравнивание", align),
                 checkbox("Текущая строка в цвет обложки", lp.accentLine) { lp.accentLine = $0 },
                 checkbox("Держать поверх всех окон", lp.onTop) { lp.onTop = $0; applyLyrics() },
@@ -753,8 +770,6 @@ final class SettingsWindow {
 
         // Tab 6: voice assistant (Spotify Web API login)
         let api = SpotifyAPI.shared
-        let vh = NSTextField(labelWithString: "Голосовой помощник")
-        vh.font = NSFont.boldSystemFont(ofSize: 14)
         let idField = NSTextField(string: api.clientID)
         idField.placeholderString = "Client ID из Spotify Developer"
         idField.widthAnchor.constraint(equalToConstant: 250).isActive = true
@@ -815,7 +830,6 @@ final class SettingsWindow {
 
         let voicePage = page([
             vstack([
-                vh,
                 note("Кнопка с микрофоном в островке. Скажите: «включи альбом Master of Puppets»,\n«поставь плейлист для учёбы», «включи артиста Metric», «пауза», «дальше»."),
                 note("Речь распознаёт macOS. Spotify нужен только для поиска — один раз:"),
                 note("1. Откройте developer.spotify.com → Dashboard → Create app.\n2. В Redirect URIs добавьте адрес ниже, отметьте Web API, сохраните.\n3. Скопируйте Client ID сюда и нажмите «Войти в Spotify»."),
@@ -827,28 +841,33 @@ final class SettingsWindow {
             separator(),
             vstack([
                 ch,
-                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5. Ключ хранится в связке ключей."),
+                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5.\nКлюч хранится в связке ключей macOS."),
                 labelRow("API-ключ", keyRow),
                 removeKey,
                 brainStatus,
             ])
         ])
 
-        let tabView = NSTabView()
-        let pages: [(String, (view: NSView, size: NSSize))] = [
-            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music), ("Текст песни", lyricsPage), ("Голос", voicePage)
-        ]
-        for (title, p) in pages {
-            let item = NSTabViewItem(identifier: title)
-            item.label = title
-            item.view = p.view
-            tabView.addTabViewItem(item)
-        }
+        let split = SettingsSplitView(sections: [
+            .group("Вибрация"),
+            .init(title: "Enter и пробел", symbol: "return", page: keys.view),
+            .init(title: "Клавиши", symbol: "keyboard", page: others.view),
+            .init(title: "Трекпад", symbol: "hand.tap", page: pad.view),
+            .init(title: "Свайп", symbol: "hand.draw", page: swipe.view),
+            .group("Музыка"),
+            .init(title: "Островок", symbol: "music.note", page: music.view),
+            .init(title: "Текст песни", symbol: "text.quote", page: lyricsPage.view),
+            .init(title: "Голос", symbol: "mic", page: voicePage.view),
+        ], selected: selected)
+        split.onSelect = { [weak self] in self?.selected = $0 }
 
-        let w = pages.map { $0.1.size.width }.max() ?? 460
-        let h = pages.map { $0.1.size.height }.max() ?? 400
-        window.contentView = tabView
-        window.setContentSize(NSSize(width: w + 20, height: h + 52))   // room for the tab bar and its bezel
+        // Keep the size the user chose when the pages are rebuilt
+        let size = window.contentView is SettingsSplitView ? window.contentRect(forFrameRect: window.frame).size : nil
+        let w = SettingsSplitView.sidebarWidth + 24
+            + ([keys, others, pad, swipe, music, lyricsPage, voicePage].map { $0.size.width }.max() ?? 540)
+        window.contentView = split
+        window.contentMinSize = NSSize(width: w, height: 420)
+        window.setContentSize(size ?? NSSize(width: w, height: 680))
     }
 }
 
