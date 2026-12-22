@@ -762,7 +762,7 @@ final class SettingsWindow {
         let lyricsPage = page([
             vstack([
                 header("Окно с текстом песни"),
-                note("Открывается кнопкой TT в островке. Размер окна меняется мышью за край."),
+                note("Открывается кнопкой TT в островке. Тяните за край или угол, чтобы изменить\nразмер окна, и за текст, чтобы его передвинуть. Щипок на трекпаде меняет размер букв."),
                 openLyrics,
                 labelRow("Размер текста", slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
                 labelRow("Непрозрачность фона", slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),

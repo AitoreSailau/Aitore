@@ -343,7 +343,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
     private func make() {
         let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 440),
                         // Borderless: a titled window has its own corners and a close button
-                        styleMask: [.borderless, .resizable, .nonactivatingPanel],
+                        styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -355,7 +355,22 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         p.isReleasedWhenClosed = false
         p.minSize = NSSize(width: 260, height: 200)
         p.delegate = self
-        p.contentView = NSHostingView(rootView: LyricsView(spotify: spotify, lyrics: lyrics) { [weak self] in self?.close() })
+        let host = NSHostingView(rootView: LyricsView(spotify: spotify, lyrics: lyrics) { [weak self] in self?.close() })
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 440)), edges = ResizeFrameView(frame: .zero)
+        for v in [host, edges] as [NSView] {
+            v.frame = box.bounds
+            v.autoresizingMask = [.width, .height]
+            box.addSubview(v)
+        }
+        edges.onResize = { [weak self] active in
+            LinesNSView.resizing = active
+            if !active { self?.panel?.saveFrame(usingName: "SabinaLyrics"); self?.panel?.invalidateShadow() }
+        }
+        spotify.$accent.receive(on: DispatchQueue.main).sink { [weak edges] c in
+            edges?.color = Palette.rgb(NSColor(c)).cgColor
+        }.store(in: &bag)
+        LyricsPrefs.shared.$corner.sink { [weak edges] r in edges?.radius = CGFloat(r) }.store(in: &bag)
+        p.contentView = box
         if !p.setFrameUsingName("SabinaLyrics") {
             if let s = NSScreen.main?.visibleFrame {
                 p.setFrameOrigin(NSPoint(x: s.maxX - 360, y: s.maxY - 470))

@@ -322,7 +322,7 @@ struct ParticlesView: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            if bounds.size != builtSize { build() }
+            if bounds.size != builtSize { build(refill: builtSize == .zero) }      // resizing must not pour out more
         }
 
         func set(_ t: LyricsTheme, running: Bool) {
@@ -335,7 +335,7 @@ struct ParticlesView: NSViewRepresentable {
             }
         }
 
-        private func build() {
+        private func build(refill: Bool = true) {
             guard let t = theme, bounds.width > 0, bounds.height > 0 else { return }
             builtSize = bounds.size
             let w = bounds.width, h = bounds.height, margin = CGFloat(t.size)
@@ -397,7 +397,7 @@ struct ParticlesView: NSViewRepresentable {
                 return f
             }
             CATransaction.commit()
-            if emitter.birthRate > 0 { fill() }
+            if refill, emitter.birthRate > 0 { fill() }
         }
 
         private static let fillTime: CGFloat = 0.2

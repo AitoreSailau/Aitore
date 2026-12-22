@@ -84,17 +84,37 @@ final class LinesNSView: NSView {
         if abs(bounds.width - builtWidth) >= 1 { build(keepOffset: true) } else { apply(animated: false, scroll: true) }
     }
 
+    /// While the window is being resized the lines are laid out without snow and hats, which is much
+    /// faster; they come back when the mouse is released
+    static var resizing = false {
+        didSet { if !resizing, oldValue { NotificationCenter.default.post(name: resized, object: nil) } }
+    }
+    private static let resized = Notification.Name("SabinaLyricsResized")
+    private var observer: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+        guard window != nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: Self.resized, object: nil, queue: .main) { [weak self] _ in
+            self?.build(keepOffset: true)
+        }
+    }
+    deinit { if let o = observer { NotificationCenter.default.removeObserver(o) } }
+
     // MARK: Building
 
     private func build(keepOffset: Bool) {
         guard let s = style, bounds.width > 60, bounds.height > 0 else { return }
+        var theme = s.theme
+        if Self.resizing { theme.textSnow = .none; theme.letterHatAmount = 0 }
         builtWidth = bounds.width
         CATransaction.begin(); CATransaction.setDisableActions(true)
         items.forEach { $0.holder.removeFromSuperlayer() }
         var y: CGFloat = 20
         items = lines.map { line in
             let text = line.text.isEmpty ? "♪" : line.text
-            let l = LetterLayout.make(text, theme: s.theme, fontSize: s.fontSize, width: bounds.width - 2 * Self.margin, centered: s.centered)
+            let l = LetterLayout.make(text, theme: theme, fontSize: s.fontSize, width: bounds.width - 2 * Self.margin, centered: s.centered)
             let i = Item(line, l)
             i.y = y
             y += l.size.height + s.fontSize * 0.55
@@ -206,6 +226,15 @@ final class LinesNSView: NSView {
         offset = min(max(offset - e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 10), low), max(limit, low))
         scrolledAt = Date()
         apply(animated: false, scroll: false)
+    }
+
+    /// Pinching changes the size of the text
+    private var pinch: CGFloat = 0
+    override func magnify(with e: NSEvent) {
+        if e.phase == .began { pinch = CGFloat(LyricsPrefs.shared.fontSize) }
+        pinch = min(max(pinch * (1 + e.magnification), 12), 48)
+        let size = Double(pinch.rounded())
+        if size != LyricsPrefs.shared.fontSize { LyricsPrefs.shared.fontSize = size }
     }
 
     /// A click jumps to the line, a drag moves the window
