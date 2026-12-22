@@ -774,7 +774,7 @@ struct IconButton: View {
                 .font(.system(size: size, weight: .semibold))
                 .foregroundColor(tint)
                 .frame(width: size + 18, height: size + 14)
-                .background(Circle().fill(Color.white.opacity(hover ? 0.12 : 0)))
+                .background(Circle().fill(tint.opacity(hover ? 0.16 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -794,8 +794,8 @@ struct ProgressBar: View {
             VStack(spacing: 3) {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.2))
-                        Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
+                        Capsule().fill(spotify.accent.opacity(0.22))
+                        Capsule().fill(spotify.accent).frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
                     }
                     .frame(height: dragValue == nil ? 4 : 6)
                     .frame(maxHeight: .infinity)
@@ -918,18 +918,18 @@ struct IslandView: View {
             ZStack {
                 HStack(spacing: 2) {
                     IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
-                               tint: spotify.likedPressed ? spotify.accent : .gray) { spotify.like() }
+                               tint: spotify.likedPressed ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.like() }
                     Spacer()
-                    IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : .gray) { spotify.toggleShuffle() }
-                    IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : .gray) { spotify.toggleRepeat() }
+                    IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleShuffle() }
+                    IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleRepeat() }
                 }
                 HStack(spacing: 10) {
-                    IconButton(symbol: "backward.fill", size: 17) { spotify.previous() }
-                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22) {
+                    IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent) { spotify.previous() }
+                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent) {
                         spotify.playPause(); model.update()
                     }
                     .frame(width: 44)
-                    IconButton(symbol: "forward.fill", size: 17) { spotify.next() }
+                    IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent) { spotify.next() }
                 }
             }
         }
