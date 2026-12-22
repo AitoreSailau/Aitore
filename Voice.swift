@@ -200,6 +200,69 @@ final class SpotifyAPI {
 
     enum Kind: String { case track, album, playlist, artist, liked }
 
+    /// Where "another track" comes from: the same album, the same artist, or either at random
+    enum Scope: String { case any, album, artist }
+
+    /// A random different track by the same artist or from the same album as `trackURI`
+    func another(than trackURI: String, scope: Scope, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
+        guard trackURI.hasPrefix("spotify:track:") else { done(nil, nil); return }
+        let id = String(trackURI.dropFirst("spotify:track:".count))
+        get("/tracks/\(id)", []) { [weak self] json in
+            guard let self = self, let json = json, json["error"] == nil else { done(nil, nil); return }
+            let album = json["album"] as? [String: Any]
+            let albumID = album?["id"] as? String
+            let albumSize = album?["total_tracks"] as? Int ?? 0
+            let artist = (json["artists"] as? [[String: Any]])?.first
+            let artistID = artist?["id"] as? String
+            let artistName = artist?["name"] as? String ?? ""
+            let current = (json["name"] as? String ?? "").lowercased()
+
+            func pick(_ items: [[String: Any]], needArtist: Bool) -> (String, String)? {
+                let ok = items.filter { t in
+                    guard let tid = t["id"] as? String, tid != id, t["uri"] is String else { return false }
+                    if (t["name"] as? String ?? "").lowercased() == current { return false }   // another version of the same song
+                    if needArtist, let aid = artistID {
+                        return (t["artists"] as? [[String: Any]])?.contains { $0["id"] as? String == aid } ?? false
+                    }
+                    return true
+                }
+                guard let t = ok.randomElement(), let uri = t["uri"] as? String else { return nil }
+                let names = (t["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? artistName
+                return (uri, "\(t["name"] as? String ?? "") — \(names)")
+            }
+            func fromAlbum(orElse next: (() -> Void)?) {
+                guard let aid = albumID, albumSize > 1 else { next?() ?? done(nil, nil); return }
+                self.get("/albums/\(aid)/tracks", [URLQueryItem(name: "limit", value: "50")]) { j in
+                    if let r = pick(j?["items"] as? [[String: Any]] ?? [], needArtist: false) { done(r.0, r.1) }
+                    else if let next = next { next() } else { done(nil, nil) }
+                }
+            }
+            func fromArtist(orElse next: (() -> Void)?) {
+                guard !artistName.isEmpty else { next?() ?? done(nil, nil); return }
+                // Search results are paged; a random page gives variety, page one is the fallback
+                let q = "artist:\"\(artistName)\""
+                func search(_ offset: Int, then: @escaping () -> Void) {
+                    self.get("/search", [URLQueryItem(name: "q", value: q), URLQueryItem(name: "type", value: "track"),
+                                         URLQueryItem(name: "limit", value: "10"), URLQueryItem(name: "offset", value: String(offset))]) { j in
+                        let items = (j?["tracks"] as? [String: Any])?["items"] as? [[String: Any]] ?? []
+                        if let r = pick(items, needArtist: true) { done(r.0, r.1) } else { then() }
+                    }
+                }
+                let offset = [0, 10, 20].randomElement()!
+                search(offset) {
+                    if offset > 0 { search(0) { next?() ?? done(nil, nil) } } else { next?() ?? done(nil, nil) }
+                }
+            }
+            switch scope {
+            case .album: fromAlbum(orElse: { fromArtist(orElse: nil) })
+            case .artist: fromArtist(orElse: { fromAlbum(orElse: nil) })
+            case .any:
+                if Bool.random() { fromAlbum(orElse: { fromArtist(orElse: nil) }) }
+                else { fromArtist(orElse: { fromAlbum(orElse: nil) }) }
+            }
+        }
+    }
+
     private var userID: String?
     private var myPlaylists: [(name: String, uri: String)]?
     private var myPlaylistsAt = Date.distantPast
@@ -293,6 +356,8 @@ private extension Data {
 
 enum VoiceCommand: Equatable {
     case pause, resume, next, previous, like
+    /// "вруби другой трек": a random other song by this artist or from this album
+    case another(SpotifyAPI.Scope)
     /// mine: said "мой/my"; own: check the user's playlists first (no explicit kind was said)
     case play(SpotifyAPI.Kind, String, mine: Bool, own: Bool)
 
@@ -305,6 +370,15 @@ enum VoiceCommand: Equatable {
         if has([" любимые трек", " любимые песн", " любимую музык", " мои лайк", " лайкнут", " понравивш", " избранн",
                 " liked songs", " my likes", " favorite songs", " favourite songs", " favorite tracks", " favourite tracks"]) {
             return .play(.liked, "liked", mine: true, own: true)
+        }
+        // Another song by the same artist / from the same album
+        if t.split(separator: " ").count <= 7,
+           has([" другой ", " другую ", " другое ", " еще что", " ещё что", " еще одну ", " еще песню ", " еще трек ",
+                " another ", " something else ", " different "]),
+           !has([" плейлист", " playlist"]) {
+            if has([" альбом", " album"]) { return .another(.album) }
+            if has([" исполнител", " артист", " группы", " него ", " нее ", " них ", " artist", " band"]) { return .another(.artist) }
+            return .another(.any)
         }
         let simple = t.split(separator: " ").count <= 3
         if simple {
@@ -384,7 +458,9 @@ final class ClaudeBrain {
     write a short reply for a small screen.
 
     Actions: play (search Spotify and play), pause, resume, next, previous, like (like the current \
-    track), none (just answer).
+    track), another (a random different song by the current artist or from the current album: \
+    "вруби другой трек", "ещё что-нибудь у них"; kind album = from this album, artist = by this \
+    artist, track = either), none (just answer).
     For play: kind is track, album, playlist, artist, or liked (the user's Liked Songs: "любимые \
     треки", "мои лайки"). query is what to search for, fixing obviously misheard names of artists, \
     albums and songs. mine is true when the user means their own playlist ("мой плейлист …"). For a \
@@ -398,7 +474,7 @@ final class ClaudeBrain {
     private static let schema: [String: Any] = [
         "type": "object",
         "properties": [
-            "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "none"]],
+            "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "another", "none"]],
             "kind": ["type": "string", "enum": ["track", "album", "playlist", "artist", "liked"]],
             "query": ["type": "string"],
             "mine": ["type": "boolean"],
@@ -485,6 +561,7 @@ final class ClaudeBrain {
                 case "next": cmd = .next
                 case "previous": cmd = .previous
                 case "like": cmd = .like
+                case "another": cmd = .another(kind == .album ? .album : kind == .artist ? .artist : .any)
                 default: cmd = nil
                 }
                 done(Answer(command: cmd, reply: reply), nil)
@@ -543,7 +620,7 @@ final class VoiceAssistant: ObservableObject {
         req.taskHint = .search
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }   // audio stays on the Mac
         // Names it should expect: the current artist and album, the user's playlists, command words
-        var hints = ["Spotify", "плейлист", "альбом", "любимые треки", "лайк", "следующий трек", "пауза"]
+        var hints = ["Spotify", "плейлист", "альбом", "любимые треки", "лайк", "следующий трек", "другой трек", "пауза"]
         if !spotify.artist.isEmpty { hints.append(spotify.artist) }
         if !spotify.album.isEmpty { hints.append(spotify.album) }
         hints += SpotifyAPI.shared.knownPlaylistNames
@@ -670,6 +747,21 @@ final class VoiceAssistant: ObservableObject {
         case .next: spotify.next(); show(reply ?? "Следующий трек")
         case .previous: spotify.previous(); show(reply ?? "Предыдущий трек")
         case .like: spotify.like(); show(reply ?? "Лайк")
+        case .another(let scope):
+            let api = SpotifyAPI.shared
+            guard !api.clientID.isEmpty, api.isLoggedIn else {
+                show("Войдите в Spotify: Настройки → Голос"); return
+            }
+            guard spotify.currentURI.hasPrefix("spotify:track:") else {
+                Self.sound("Funk"); show("Сначала включите какой-нибудь трек"); return
+            }
+            show(scope == .album ? "Ищу другой трек из альбома…" : "Ищу другой трек…", keep: true)
+            api.another(than: spotify.currentURI, scope: scope) { [weak self] uri, name in
+                guard let self = self else { return }
+                guard let uri = uri else { Self.sound("Funk"); self.show("Не нашёл другого трека"); return }
+                self.spotify.play(uri: uri)
+                self.show("Включаю " + (name ?? "другой трек"), seconds: 4)
+            }
         case .play(let kind, let q, let mine, let own):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {

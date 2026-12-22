@@ -252,6 +252,9 @@ final class Spotify: ObservableObject {
         position = currentPosition; positionStamp = Date()
     }
     /// Brings Spotify forward on the page of the track that is playing (does not restart it)
+    /// spotify:track:… of what is playing (empty or spotify:local:… for nothing / a local file)
+    var currentURI: String { trackID }
+
     func reveal() {
         if trackID.hasPrefix("spotify:"), let u = URL(string: trackID) {
             NSWorkspace.shared.open(u)
