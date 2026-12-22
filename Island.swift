@@ -241,6 +241,14 @@ final class Spotify: ObservableObject {
         playing.toggle()
         position = currentPosition; positionStamp = Date()
     }
+    /// Brings Spotify forward on the page of the track that is playing (does not restart it)
+    func reveal() {
+        if trackID.hasPrefix("spotify:"), let u = URL(string: trackID) {
+            NSWorkspace.shared.open(u)
+        }
+        Spotify.app?.activate()
+    }
+
     func next() { forward = true; command("next track") }
     func previous() { forward = false; command("previous track") }
 
@@ -760,6 +768,9 @@ struct IslandView: View {
                         .transition(change)
                 }
                 .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+                .onTapGesture { spotify.reveal() }
+                .help("Открыть в Spotify")
                 ZStack(alignment: .leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(spotify.title).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
@@ -767,6 +778,9 @@ struct IslandView: View {
                     }
                     .id(spotify.trackKey)
                     .transition(textChange)
+                    .contentShape(Rectangle())
+                    .onTapGesture { spotify.reveal() }
+                    .help("Открыть в Spotify")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
