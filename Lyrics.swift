@@ -7,11 +7,20 @@ import Combine
 // Lyrics of the Spotify track from LRCLIB (lrclib.net: free, no key). Synced lyrics highlight the
 // line being sung. Nothing is fetched while the lyrics window is closed.
 
-var lyricsOpacity: Double = UserDefaults.standard.object(forKey: "lyricsOpacity") as? Double ?? 0.85 {
-    didSet { UserDefaults.standard.set(lyricsOpacity, forKey: "lyricsOpacity") }
-}
-var lyricsFontSize: Double = UserDefaults.standard.object(forKey: "lyricsFontSize") as? Double ?? 20 {
-    didSet { UserDefaults.standard.set(lyricsFontSize, forKey: "lyricsFontSize") }
+/// Look of the lyrics window, shared by the window's own controls and the settings
+final class LyricsPrefs: ObservableObject {
+    static let shared = LyricsPrefs()
+    private static let d = UserDefaults.standard
+    @Published var opacity = d.object(forKey: "lyricsOpacity") as? Double ?? 0.85 { didSet { Self.d.set(opacity, forKey: "lyricsOpacity") } }
+    @Published var fontSize = d.object(forKey: "lyricsFontSize") as? Double ?? 20 { didSet { Self.d.set(fontSize, forKey: "lyricsFontSize") } }
+    @Published var centered = d.bool(forKey: "lyricsCentered") { didSet { Self.d.set(centered, forKey: "lyricsCentered") } }
+    /// The line being sung in the artwork colour instead of white
+    @Published var accentLine = d.bool(forKey: "lyricsAccentLine") { didSet { Self.d.set(accentLine, forKey: "lyricsAccentLine") } }
+    @Published var onTop = d.object(forKey: "lyricsOnTop") as? Bool ?? true { didSet { Self.d.set(onTop, forKey: "lyricsOnTop") } }
+    /// Milliseconds; positive: lines light up earlier
+    @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
+
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; onTop = true; offsetMs = 0 }
 }
 
 final class Lyrics: ObservableObject {
@@ -119,7 +128,7 @@ final class Lyrics: ObservableObject {
         guard active, synced else { return }
         let tick = { [weak self, weak spotify] in
             guard let self = self, let sp = spotify else { return }
-            let pos = sp.currentPosition + 0.25        // show the line a moment before it is sung
+            let pos = sp.currentPosition + 0.25 + Double(LyricsPrefs.shared.offsetMs) / 1000        // show the line a moment before it is sung
             var idx = -1
             for (i, l) in self.lines.enumerated() { if l.time <= pos { idx = i } else { break } }
             if idx != self.current { self.current = idx }
@@ -136,8 +145,7 @@ final class Lyrics: ObservableObject {
 struct LyricsView: View {
     @ObservedObject var spotify: Spotify
     @ObservedObject var lyrics: Lyrics
-    @State private var opacity = lyricsOpacity
-    @State private var fontSize = lyricsFontSize
+    @ObservedObject var prefs = LyricsPrefs.shared
     @State private var hover = false
 
     var body: some View {
@@ -145,11 +153,11 @@ struct LyricsView: View {
             // Frosted glass tinted with the artwork colour; the opacity slider fades both
             Blur()
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .opacity(opacity)
+                .opacity(prefs.opacity)
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(LinearGradient(colors: [spotify.accent.opacity(0.55), Color.black.opacity(0.85)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .opacity(opacity)
+                .opacity(prefs.opacity)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
 
             VStack(spacing: 0) {
@@ -174,15 +182,14 @@ struct LyricsView: View {
             // Controls float over the title while the mouse is over the window
             HStack(spacing: 4) {
                 Image(systemName: "circle.lefthalf.filled").font(.system(size: 11)).foregroundColor(spotify.accent)
-                Slider(value: $opacity, in: 0.15...1)
+                Slider(value: $prefs.opacity, in: 0.15...1)
                     .controlSize(.mini)
                     .frame(width: 70)
-                    .onChange(of: opacity) { lyricsOpacity = $0 }
                 IconButton(symbol: "textformat.size.smaller", size: 11, tint: spotify.accent) {
-                    fontSize = max(12, fontSize - 2); lyricsFontSize = fontSize
+                    prefs.fontSize = max(12, prefs.fontSize - 2)
                 }
                 IconButton(symbol: "textformat.size.larger", size: 11, tint: spotify.accent) {
-                    fontSize = min(48, fontSize + 2); lyricsFontSize = fontSize
+                    prefs.fontSize = min(48, prefs.fontSize + 2)
                 }
             }
             .padding(.leading, 8)
@@ -218,18 +225,19 @@ struct LyricsView: View {
     private var lines: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: fontSize * 0.55) {
+                VStack(alignment: .leading, spacing: prefs.fontSize * 0.55) {
                     Color.clear.frame(height: 20)
                     ForEach(lyrics.lines) { line in
                         let isCurrent = line.id == lyrics.current
                         let past = lyrics.synced && line.id < lyrics.current
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.system(size: fontSize, weight: .bold, design: .rounded))
-                            .foregroundColor(isCurrent ? .white : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) : 0.85))
+                            .font(.system(size: prefs.fontSize, weight: .bold, design: .rounded))
+                            .foregroundColor(isCurrent ? (prefs.accentLine ? spotify.accent : .white) : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) : 0.85))
                             .shadow(color: isCurrent ? spotify.accent.opacity(0.8) : .clear, radius: 10)
-                            .scaleEffect(isCurrent ? 1.04 : 1, anchor: .leading)
+                            .scaleEffect(isCurrent ? 1.04 : 1, anchor: prefs.centered ? .center : .leading)
+                            .multilineTextAlignment(prefs.centered ? .center : .leading)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: prefs.centered ? .center : .leading)
                             .id(line.id)
                             .onTapGesture { if lyrics.synced { spotify.seek(line.time) } }
                     }
@@ -295,7 +303,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         p.backgroundColor = .clear
         p.hasShadow = true
         p.isMovableByWindowBackground = true
-        p.level = .floating
+        p.level = LyricsPrefs.shared.onTop ? .floating : .normal
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
@@ -311,6 +319,12 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         }
         p.setFrameAutosaveName("SabinaLyrics")
         panel = p
+    }
+
+    /// Called by the settings
+    func applyPrefs() {
+        panel?.level = LyricsPrefs.shared.onTop ? .floating : .normal
+        if isOpen { follow() }
     }
 
     private func sync() {

@@ -449,6 +449,8 @@ final class SettingsWindow {
     }
 
     func show() {
+        // Values may have changed elsewhere (the lyrics window has its own controls)
+        if !window.isVisible { rebuild() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -581,6 +583,25 @@ final class SettingsWindow {
         return (holder, content.fittingSize)
     }
 
+    private func rebuild() {
+        let tab = (window.contentView as? NSTabView).flatMap { t in t.selectedTabViewItem.map { t.indexOfTabViewItem($0) } } ?? 0
+        targets.removeAll()
+        build()
+        (window.contentView as? NSTabView)?.selectTabViewItem(at: tab)
+    }
+
+    private func header(_ text: String) -> NSTextField {
+        let l = NSTextField(labelWithString: text)
+        l.font = NSFont.boldSystemFont(ofSize: 13)
+        return l
+    }
+
+    private func checkbox(_ title: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> NSButton {
+        let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        b.state = on ? .on : .off
+        return bind(b) { [unowned b] in set(b.state == .on) }
+    }
+
     private func build() {
         // Tab 1: Enter and Space
         let keys = page([
@@ -641,6 +662,13 @@ final class SettingsWindow {
             eqMode = EqMode(rawValue: eq.indexOfSelectedItem) ?? .audio
             island?.model.update()
         }
+        let ip = IslandPrefs.shared
+        let resetIsland = NSButton(title: "Вернуть как было", target: nil, action: nil)
+        bind(resetIsland) { [weak self] in
+            ip.reset()
+            island?.preview(expanded: true)
+            DispatchQueue.main.async { self?.rebuild() }     // not while this button's action is running
+        }
         let music = page([
             vstack([
                 ih,
@@ -652,7 +680,75 @@ final class SettingsWindow {
                     island?.model.update()
                 }),
                 note("На паузе и при закрытом Spotify захват звука полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+            ]),
+            separator(),
+            vstack([
+                header("Свёрнутый"),
+                labelRow("Ширина по бокам выреза", slider(IslandPrefs.earRange.lowerBound, IslandPrefs.earRange.upperBound, ip.ear, unit: " pt") {
+                    ip.ear = $0; island?.preview(expanded: false)
+                }),
+                labelRow("Высота ниже выреза", slider(IslandPrefs.extraRange.lowerBound, IslandPrefs.extraRange.upperBound, ip.extra, unit: " pt") {
+                    ip.extra = $0; island?.preview(expanded: false)
+                }),
+                header("Раскрытый"),
+                labelRow("Ширина", slider(IslandPrefs.widthRange.lowerBound, IslandPrefs.widthRange.upperBound, ip.width, unit: " pt") {
+                    ip.width = $0; island?.preview(expanded: true)
+                }),
+                labelRow("Высота", slider(IslandPrefs.heightRange.lowerBound, IslandPrefs.heightRange.upperBound, ip.height, unit: " pt") {
+                    ip.height = $0; island?.preview(expanded: true)
+                }),
+                note("Меняйте, пока в Spotify есть трек: островок сразу покажет результат.\nЕсли кнопки не помещаются, он сам станет чуть шире."),
+            ]),
+            separator(),
+            vstack([header("Кнопки")] + IslandButton.allCases.map { b in
+                let side = NSPopUpButton(frame: .zero, pullsDown: false)
+                side.addItems(withTitles: IslandButton.Side.allCases.map { $0.title })
+                side.selectItem(at: ip.side(b).rawValue)
+                bind(side) { [unowned side] in
+                    ip.setSide(b, IslandButton.Side(rawValue: side.indexOfSelectedItem) ?? b.defaultSide)
+                    island?.preview(expanded: true)
+                }
+                return labelRow(b.title, side)
+            } + [
+                labelRow("Размер кнопок", slider(IslandPrefs.scaleRange.lowerBound, IslandPrefs.scaleRange.upperBound, ip.buttonScale, unit: " %") {
+                    ip.buttonScale = $0; island?.preview(expanded: true)
+                }),
+                resetIsland,
             ])
+        ])
+
+        // Tab: lyrics window
+        let lp = LyricsPrefs.shared
+        let applyLyrics = { island?.model.lyricsWindow.applyPrefs() }
+        let align = NSPopUpButton(frame: .zero, pullsDown: false)
+        align.addItems(withTitles: ["По левому краю", "По центру"])
+        align.selectItem(at: lp.centered ? 1 : 0)
+        bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
+        let openLyrics = NSButton(title: "Показать / скрыть окно", target: nil, action: nil)
+        bind(openLyrics) { island?.model.lyricsWindow.toggle() }
+        let resetLyrics = NSButton(title: "Вернуть как было", target: nil, action: nil)
+        bind(resetLyrics) { [weak self] in
+            lp.reset(); applyLyrics()
+            DispatchQueue.main.async { self?.rebuild() }
+        }
+        let lyricsPage = page([
+            vstack([
+                header("Окно с текстом песни"),
+                note("Открывается кнопкой TT в островке. Размер окна меняется мышью за край."),
+                openLyrics,
+                labelRow("Размер текста", slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
+                labelRow("Непрозрачность фона", slider(15, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
+                labelRow("Выравнивание", align),
+                checkbox("Текущая строка в цвет обложки", lp.accentLine) { lp.accentLine = $0 },
+                checkbox("Держать поверх всех окон", lp.onTop) { lp.onTop = $0; applyLyrics() },
+            ]),
+            separator(),
+            vstack([
+                header("Караоке"),
+                labelRow("Сдвиг строк", slider(-3000, 3000, lp.offsetMs, unit: " мс") { lp.offsetMs = $0; applyLyrics() }),
+                note("Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней."),
+            ]),
+            resetLyrics,
         ])
 
         // Tab 6: voice assistant (Spotify Web API login)
@@ -694,18 +790,22 @@ final class SettingsWindow {
         keyField.widthAnchor.constraint(equalToConstant: 250).isActive = true
         keyField.cell?.sendsActionOnEndEditing = true
         let brainStatus = NSTextField(labelWithString: brain.isOn ? "\(brain.providerName): включён ✓" : "Выключен (работает простой разбор фраз)")
-        bind(keyField) {
-            guard !keyField.stringValue.isEmpty else { return }
-            guard ClaudeBrain.cleanKey(keyField.stringValue) != nil else {
+        let saveKey = { (text: String) in
+            guard ClaudeBrain.cleanKey(text) != nil else {
                 keyField.stringValue = ""
                 brainStatus.stringValue = "Это не ключ: он начинается с sk-or- или sk-ant-. Скопируйте его целиком"
                 return
             }
-            brain.apiKey = keyField.stringValue
+            brain.apiKey = text
             keyField.stringValue = ""
             keyField.placeholderString = "ключ сохранён — вставьте новый, чтобы заменить"
             brainStatus.stringValue = "\(brain.providerName): включён ✓"
         }
+        bind(keyField) { if !keyField.stringValue.isEmpty { saveKey(keyField.stringValue) } }
+        let pasteKey = NSButton(title: "Вставить", target: nil, action: nil)
+        bind(pasteKey) { saveKey(NSPasteboard.general.string(forType: .string) ?? "") }
+        let keyRow = NSStackView(views: [keyField, pasteKey])
+        keyRow.spacing = 8
         let removeKey = NSButton(title: "Удалить ключ", target: nil, action: nil)
         bind(removeKey) {
             brain.apiKey = nil
@@ -728,7 +828,7 @@ final class SettingsWindow {
             vstack([
                 ch,
                 note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5. Ключ хранится в связке ключей."),
-                labelRow("API-ключ", keyField),
+                labelRow("API-ключ", keyRow),
                 removeKey,
                 brainStatus,
             ])
@@ -736,7 +836,7 @@ final class SettingsWindow {
 
         let tabView = NSTabView()
         let pages: [(String, (view: NSView, size: NSSize))] = [
-            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music), ("Голос", voicePage)
+            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music), ("Текст песни", lyricsPage), ("Голос", voicePage)
         ]
         for (title, p) in pages {
             let item = NSTabViewItem(identifier: title)
@@ -768,7 +868,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updateTimer: Timer?
     private var updater: Updater!
 
+    /// A menu bar app has no visible main menu, but ⌘V, ⌘C, ⌘A… in text fields and ⌘W come from it
+    static func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        let edit = NSMenu(title: "Правка")
+        edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Скопировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let win = NSMenu(title: "Окно")
+        win.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        for m in [NSMenu(title: "Sabina"), edit, win] {
+            let item = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
+            item.submenu = m
+            main.addItem(item)
+        }
+        return main
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = AppDelegate.makeMainMenu()
         statusItem.button?.title = "⌨︎"
 
         updater = Updater(autoInstall: { autoUpdate }, quit: { NSApp.terminate(nil) })

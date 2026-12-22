@@ -39,6 +39,80 @@ var eqSmoothness: Int = UserDefaults.standard.object(forKey: "eqSmoothness") as?
 /// The island, once the app has started
 var island: IslandController?
 
+/// Buttons around the transport controls; the user chooses the side of each one
+enum IslandButton: String, CaseIterable {
+    case like, lyrics, voice, shuffle, loop
+    enum Side: Int, CaseIterable {
+        case left, right, hidden
+        var title: String { ["Слева", "Справа", "Скрыта"][rawValue] }
+    }
+    var title: String {
+        switch self {
+        case .like: return "Лайк"
+        case .lyrics: return "Текст песни (TT)"
+        case .voice: return "Микрофон"
+        case .shuffle: return "Перемешать"
+        case .loop: return "Повтор"
+        }
+    }
+    var defaultSide: Side { self == .shuffle || self == .loop ? .right : .left }
+}
+
+/// Size and layout of the island. Sizes too small for the content are widened to fit it.
+final class IslandPrefs: ObservableObject {
+    static let shared = IslandPrefs()
+    private static let d = UserDefaults.standard
+    private static func int(_ key: String, _ def: Int, _ range: ClosedRange<Int>) -> Int {
+        min(max(d.object(forKey: key) as? Int ?? def, range.lowerBound), range.upperBound)
+    }
+
+    static let earRange = 34...120, extraRange = 0...24
+    static let widthRange = 340...640, heightRange = 170...280, scaleRange = 80...130
+
+    /// Collapsed: width on each side of the notch, height below it
+    @Published var ear = int("islandEar", 40, earRange) { didSet { Self.d.set(ear, forKey: "islandEar") } }
+    @Published var extra = int("islandExtra", 0, extraRange) { didSet { Self.d.set(extra, forKey: "islandExtra") } }
+    /// Expanded
+    @Published var width = int("islandWidth", 420, widthRange) { didSet { Self.d.set(width, forKey: "islandWidth") } }
+    @Published var height = int("islandHeight", 178, heightRange) { didSet { Self.d.set(height, forKey: "islandHeight") } }
+    /// Buttons
+    @Published var buttonScale = int("islandButtonScale", 100, scaleRange) { didSet { Self.d.set(buttonScale, forKey: "islandButtonScale") } }
+    @Published private var sides: [IslandButton: IslandButton.Side] = Dictionary(uniqueKeysWithValues: IslandButton.allCases.map {
+        ($0, (d.object(forKey: "islandButton.\($0.rawValue)") as? Int).flatMap(IslandButton.Side.init) ?? $0.defaultSide)
+    })
+
+    func side(_ b: IslandButton) -> IslandButton.Side { sides[b] ?? b.defaultSide }
+    func setSide(_ b: IslandButton, _ s: IslandButton.Side) {
+        sides[b] = s
+        Self.d.set(s.rawValue, forKey: "islandButton.\(b.rawValue)")
+    }
+    func buttons(_ s: IslandButton.Side) -> [IslandButton] { IslandButton.allCases.filter { side($0) == s } }
+
+    func reset() {
+        ear = 40; extra = 0; width = 420; height = 178; buttonScale = 100
+        IslandButton.allCases.forEach { setSide($0, $0.defaultSide) }
+    }
+
+    var scale: CGFloat { CGFloat(buttonScale) / 100 }
+
+    func collapsedSize(notch: CGSize) -> CGSize {
+        CGSize(width: notch.width + 2 * CGFloat(ear), height: notch.height + CGFloat(extra))
+    }
+    /// Everything in the expanded player except the artwork row
+    private func chrome(_ notch: CGSize) -> CGFloat { max(notch.height - 10, 0) + 68 + 36 * scale }
+    func expandedSize(notch: CGSize) -> CGSize {
+        let side = CGFloat(max(buttons(.left).count, buttons(.right).count))
+        let needed = 40 + 20 + 114 * scale + 2 * side * (32 * scale + 2) + 12
+        return CGSize(width: max(CGFloat(width), needed, collapsedSize(notch: notch).width),
+                      height: max(CGFloat(height), chrome(notch) + 44))
+    }
+    /// The cover grows with the height of the island
+    func artworkSize(notch: CGSize) -> CGFloat {
+        let s = expandedSize(notch: notch)
+        return min(s.height - chrome(notch), s.width * 0.32)
+    }
+}
+
 // MARK: Spotify (AppleScript + distributed notifications)
 
 final class Spotify: ObservableObject {
@@ -798,14 +872,15 @@ struct IconButton: View {
     let symbol: String
     var size: CGFloat = 15
     var tint: Color = .white
+    var scale: CGFloat = 1
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size, weight: .semibold))
-                .foregroundColor(tint)
-                .frame(width: size + 18, height: size + 14)
+            // The tint is masked by the symbol: inside a button macOS draws "repeat" white, whatever its colour
+            tint
+                .frame(width: (size + 18) * scale, height: (size + 14) * scale)
+                .mask(Image(systemName: symbol).font(.system(size: size * scale, weight: .semibold)))
                 .background(Circle().fill(tint.opacity(hover ? 0.16 : 0)))
                 .contentShape(Rectangle())
         }
@@ -843,15 +918,16 @@ struct VoiceRow: View {
 /// "TT" button that opens the lyrics window
 struct LyricsButton: View {
     let color: Color
+    var scale: CGFloat = 1
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             Text("TT")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .font(.system(size: 12 * scale, weight: .heavy, design: .rounded))
                 .tracking(-0.5)
                 .foregroundColor(color)
-                .frame(width: 32, height: 28)
+                .frame(width: 32 * scale, height: 28 * scale)
                 .background(Circle().fill(color.opacity(hover ? 0.16 : 0)))
                 .contentShape(Rectangle())
         }
@@ -906,28 +982,25 @@ struct IslandView: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var spotify: Spotify
     @ObservedObject var voice: VoiceAssistant
-    let notchWidth: CGFloat
-    let notchHeight: CGFloat
-    let canvas: CGSize
+    @ObservedObject var prefs = IslandPrefs.shared
+    let notch: CGSize
 
-    static let expandedSize = CGSize(width: 420, height: 178)
-    static let ear: CGFloat = 40
-
-    var collapsedSize: CGSize { CGSize(width: notchWidth + 2 * IslandView.ear, height: notchHeight) }
-    var size: CGSize { model.expanded ? IslandView.expandedSize : collapsedSize }
+    private var collapsedSize: CGSize { prefs.collapsedSize(notch: notch) }
+    private var size: CGSize { model.expanded ? prefs.expandedSize(notch: notch) : collapsedSize }
+    private var radius: CGFloat { model.expanded ? 28 : collapsedSize.height * 0.4 }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                IslandShape(radius: model.expanded ? 28 : notchHeight * 0.4).fill(Color.black)
+                IslandShape(radius: radius).fill(Color.black)
                 if model.expanded { expanded.transition(.opacity) } else { collapsed.transition(.opacity) }
             }
             .frame(width: size.width, height: size.height)
-            .clipShape(IslandShape(radius: model.expanded ? 28 : notchHeight * 0.4))
+            .clipShape(IslandShape(radius: radius))
             .shadow(color: .black.opacity(model.expanded ? 0.45 : 0), radius: 14, y: 6)
             Spacer(minLength: 0)
         }
-        .frame(width: canvas.width, height: canvas.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.expanded)
     }
 
@@ -948,39 +1021,61 @@ struct IslandView: View {
     }
 
     private var collapsed: some View {
-        HStack {
+        let h = collapsedSize.height
+        return HStack {
             ZStack {
-                Artwork(image: spotify.artwork, size: notchHeight - 12)
+                Artwork(image: spotify.artwork, size: min(h - 12, CGFloat(prefs.ear) - 14))
                     .id(spotify.trackKey)
                     .transition(change)
             }
             Spacer()
-            Bars(hub: model.hub, color: spotify.accent, count: 5, width: 2.5, height: notchHeight - 14)
-                .frame(width: Bars.size(count: 5, width: 2.5, height: 0).width, height: notchHeight - 14)
+            Bars(hub: model.hub, color: spotify.accent, count: 5, width: 2.5, height: h - 14)
+                .frame(width: Bars.size(count: 5, width: 2.5, height: 0).width, height: h - 14)
                 .padding(.trailing, 2)
         }
         .padding(.horizontal, 10)
-        .frame(height: notchHeight)
+        .frame(height: h)
+    }
+
+    @ViewBuilder private func button(_ b: IslandButton) -> some View {
+        let on = spotify.accent, off = spotify.accent.opacity(0.4), s = prefs.scale
+        switch b {
+        case .like:
+            IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
+                       tint: spotify.likedPressed ? on : off, scale: s) { spotify.like() }
+        case .lyrics:
+            LyricsButton(color: on, scale: s) { model.lyricsWindow.toggle() }
+        case .voice:
+            IconButton(symbol: voice.listening ? "mic.fill" : "mic", size: 13,
+                       tint: voice.listening ? on : off, scale: s) { voice.toggle() }
+                .help("Голосовая команда: «включи альбом …»")
+        case .shuffle:
+            IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? on : off, scale: s) { spotify.toggleShuffle() }
+        case .loop:
+            IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? on : off, scale: s) { spotify.toggleRepeat() }
+        }
     }
 
     private var expanded: some View {
-        VStack(spacing: 8) {
-            Color.clear.frame(height: max(notchHeight - 10, 0))      // the camera notch lives here
+        let art = prefs.artworkSize(notch: notch), s = prefs.scale
+        let text = 1 + (art - 52) / 200          // text grows a little with the cover
+        return VStack(spacing: 8) {
+            Color.clear.frame(height: max(notch.height - 10, 0))      // the camera notch lives here
             HStack(spacing: 12) {
                 ZStack {
-                    Artwork(image: spotify.artwork, size: 52)
+                    Artwork(image: spotify.artwork, size: art)
                         .shadow(color: spotify.accent.opacity(0.35), radius: 8)
                         .id(spotify.trackKey)
                         .transition(change)
                 }
-                .frame(width: 52, height: 52)
+                .frame(width: art, height: art)
                 .contentShape(Rectangle())
                 .onTapGesture { spotify.reveal() }
                 .help("Открыть в Spotify")
                 ZStack(alignment: .leading) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(spotify.title).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                        Text(spotify.artist).font(.system(size: 12)).foregroundColor(.gray).lineLimit(1)
+                        Text(spotify.title).font(.system(size: 14 * text, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                        Text(spotify.artist).font(.system(size: 12 * text)).foregroundColor(.gray).lineLimit(1)
                     }
                     .id(spotify.trackKey)
                     .transition(textChange)
@@ -1001,23 +1096,17 @@ struct IslandView: View {
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {
                 HStack(spacing: 2) {
-                    IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
-                               tint: spotify.likedPressed ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.like() }
-                    LyricsButton(color: spotify.accent) { model.lyricsWindow.toggle() }
-                    IconButton(symbol: voice.listening ? "mic.fill" : "mic", size: 13,
-                               tint: voice.listening ? spotify.accent : spotify.accent.opacity(0.4)) { voice.toggle() }
-                        .help("Голосовая команда: «включи альбом …»")
+                    ForEach(prefs.buttons(.left), id: \.self) { button($0) }
                     Spacer()
-                    IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleShuffle() }
-                    IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleRepeat() }
+                    ForEach(prefs.buttons(.right), id: \.self) { button($0) }
                 }
                 HStack(spacing: 10) {
-                    IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent) { spotify.previous() }
-                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent) {
+                    IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent, scale: s) { spotify.previous() }
+                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent, scale: s) {
                         spotify.playPause(); model.update()
                     }
-                    .frame(width: 44)
-                    IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent) { spotify.next() }
+                    .frame(width: 44 * s)
+                    IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent, scale: s) { spotify.next() }
                 }
             }
         }
@@ -1038,10 +1127,15 @@ final class IslandController {
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     private var bag: [Any] = []
-    private var notchWidth: CGFloat = 200
-    private var notchHeight: CGFloat = 32
+    private var notch = CGSize(width: 200, height: 32)
+    private var previewing = false
+    private var previewTimer: Timer?
     private var screenFrame = NSRect.zero
-    private let canvas = CGSize(width: IslandView.expandedSize.width + 40, height: IslandView.expandedSize.height + 30)
+    /// Window size: the expanded island (the wider state) plus room for its shadow and spring
+    private var canvas: CGSize {
+        let s = IslandPrefs.shared.expandedSize(notch: notch)
+        return CGSize(width: s.width + 60, height: s.height + 40)
+    }
 
     init() {
         // Show/hide with Spotify and restart the analyser when playback starts or stops
@@ -1096,23 +1190,37 @@ final class IslandController {
         screenFrame = screen.frame
         if screen.safeAreaInsets.top > 0,
            let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
-            notchWidth = screen.frame.width - l.width - r.width
-            notchHeight = screen.safeAreaInsets.top
+            notch = CGSize(width: screen.frame.width - l.width - r.width, height: screen.safeAreaInsets.top)
         } else {
-            notchWidth = 180
-            notchHeight = NSStatusBar.system.thickness
+            notch = CGSize(width: 180, height: NSStatusBar.system.thickness)
         }
-        p.contentView = IslandHostingView(rootView: IslandView(model: model, spotify: model.spotify, voice: model.voice,
-                                                               notchWidth: notchWidth, notchHeight: notchHeight,
-                                                               canvas: canvas))
-        p.setFrame(NSRect(x: screenFrame.midX - canvas.width / 2, y: screenFrame.maxY - canvas.height,
-                          width: canvas.width, height: canvas.height), display: true)
+        p.contentView = IslandHostingView(rootView: IslandView(model: model, spotify: model.spotify, voice: model.voice, notch: notch))
+        placePanel()
+    }
+
+    private func placePanel() {
+        let c = canvas
+        panel?.setFrame(NSRect(x: screenFrame.midX - c.width / 2, y: screenFrame.maxY - c.height,
+                               width: c.width, height: c.height), display: true)
+    }
+
+    /// Called by the settings: applies the new size and shows that state of the island for a moment
+    func preview(expanded: Bool) {
+        guard panel?.isVisible == true else { return }
+        placePanel()
+        previewing = true
+        model.expanded = expanded
+        previewTimer?.invalidate()
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+            self?.previewing = false
+            self?.mouseMoved()
+        }
     }
 
     /// The black area on screen right now, in screen coordinates
     private func visibleRect() -> NSRect {
-        let s = model.expanded ? IslandView.expandedSize
-                               : CGSize(width: notchWidth + 2 * IslandView.ear, height: notchHeight)
+        let p = IslandPrefs.shared
+        let s = model.expanded ? p.expandedSize(notch: notch) : p.collapsedSize(notch: notch)
         return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height)
     }
 
@@ -1134,6 +1242,7 @@ final class IslandController {
     }
 
     private func mouseMoved() {
+        guard !previewing else { return }
         let pt = NSEvent.mouseLocation
         let inside = visibleRect().insetBy(dx: model.expanded ? -8 : 0, dy: model.expanded ? -8 : 0).contains(pt)
         // Stay open while a voice command is heard or answered
