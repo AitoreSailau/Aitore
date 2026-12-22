@@ -82,9 +82,9 @@ Menu bar приложение для Mac: плеер Spotify у выреза с 
 
 ## Free and open source
 
-Aitore is free, and the source is open under the MIT license. No ads, no paid features.
+Aitore is free, and the source is open under the MIT license. No ads, no paid features. If you like it, you can [support the project on Boosty](https://boosty.to/aitur/donate).
 
-**По-русски:** приложение бесплатное, исходный код открыт. Нет ни рекламы, ни платных функций.
+**По-русски:** приложение бесплатное, исходный код открыт. Нет ни рекламы, ни платных функций. Если нравится, можно [поддержать проект на Boosty](https://boosty.to/aitur/donate).
 
 ## License
 
