@@ -285,7 +285,7 @@ final class Spotify: ObservableObject {
 
     /// The most vivid colour of the artwork, made bright enough to glow on black
     static func accentColor(of image: NSImage) -> Color {
-        let side = 16
+        let side = 32, bins = 24
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                   space: CGColorSpaceCreateDeviceRGB(),
@@ -293,17 +293,29 @@ final class Spotify: ObservableObject {
               let _ = Optional(ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))),
               let data = ctx.data else { return Color(red: 0.11, green: 0.73, blue: 0.33) }
         let px = data.assumingMemoryBound(to: UInt8.self)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, total: CGFloat = 0
+        // Sorted by hue and never averaged across hues: red and green stripes must not give orange
+        var sums = [(r: CGFloat, g: CGFloat, b: CGFloat, w: CGFloat)](repeating: (0, 0, 0, 0), count: bins)
         for i in 0..<(side * side) {
-            let pr = CGFloat(px[i * 4]) / 255, pg = CGFloat(px[i * 4 + 1]) / 255, pb = CGFloat(px[i * 4 + 2]) / 255
-            let mx = max(pr, pg, pb), mn = min(pr, pg, pb)
-            let sat = mx > 0 ? (mx - mn) / mx : 0
-            let w = sat * sat * mx + 0.002          // vivid, bright pixels win
-            r += pr * w; g += pg * w; b += pb * w; total += w
+            let r = CGFloat(px[i * 4]) / 255, g = CGFloat(px[i * 4 + 1]) / 255, b = CGFloat(px[i * 4 + 2]) / 255
+            let mx = max(r, g, b), d = mx - min(r, g, b)
+            guard d > 0.02 else { continue }
+            let sat = d / mx
+            let w = sat * sat * mx                  // vivid, bright pixels win
+            var h = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d
+            if h < 0 { h += 6 }
+            let k = min(bins - 1, Int(h / 6 * CGFloat(bins)))
+            sums[k].r += r * w; sums[k].g += g * w; sums[k].b += b * w; sums[k].w += w
         }
+        // The strongest hue together with its neighbours (a colour may lie on a border)
+        func near(_ i: Int) -> [Int] { [(i + bins - 1) % bins, i, (i + 1) % bins] }
+        func weight(_ i: Int) -> CGFloat { near(i).reduce(0) { $0 + sums[$1].w } }
+        let best = (0..<bins).max { weight($0) < weight($1) }!
+        let total = weight(best)
+        if total < 0.003 * CGFloat(side * side) { return Color(white: 0.9) }    // black-and-white cover: white bars
+        let c = near(best).reduce((r: CGFloat(0), g: CGFloat(0), b: CGFloat(0))) { ($0.r + sums[$1].r, $0.g + sums[$1].g, $0.b + sums[$1].b) }
         var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 0
-        NSColor(deviceRed: r / total, green: g / total, blue: b / total, alpha: 1).getHue(&h, saturation: &sat, brightness: &br, alpha: &a)
-        if sat < 0.15 { return Color(white: 0.9) }    // black-and-white cover: white bars
+        NSColor(deviceRed: c.r / total, green: c.g / total, blue: c.b / total, alpha: 1).getHue(&h, saturation: &sat, brightness: &br, alpha: &a)
+        if sat < 0.15 { return Color(white: 0.9) }
         return Color(NSColor(hue: h, saturation: min(max(sat, 0.55), 0.9), brightness: max(br, 0.9), alpha: 1))
     }
 
