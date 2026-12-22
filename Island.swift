@@ -262,7 +262,7 @@ final class Spotify: ObservableObject {
     /// Plays a track, album, playlist or artist by its Spotify URI
     func play(uri: String) {
         // Only well-formed URIs reach the script
-        guard uri.range(of: "^spotify:(track|album|playlist|artist):[A-Za-z0-9]+$", options: .regularExpression) != nil else { return }
+        guard uri.range(of: "^spotify:((track|album|playlist|artist):[A-Za-z0-9]+|user:[A-Za-z0-9._-]+:collection)$", options: .regularExpression) != nil else { return }
         forward = true
         command("play track \"\(uri)\"")
     }

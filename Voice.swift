@@ -183,14 +183,59 @@ final class SpotifyAPI {
         }
     }
 
-    enum Kind: String { case track, album, playlist, artist }
+    enum Kind: String { case track, album, playlist, artist, liked }
 
-    /// URI and display name of the best match. Playlists: the user's own first, then public ones.
-    func find(_ kind: Kind, _ query: String, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
+    private var userID: String?
+    private var myPlaylists: [(name: String, uri: String)]?
+    private var myPlaylistsAt = Date.distantPast
+
+    static func norm(_ s: String) -> String {
+        s.lowercased().replacingOccurrences(of: "ё", with: "е")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// The user's playlists (up to 200), cached for 10 minutes
+    private func loadMyPlaylists(done: @escaping ([(name: String, uri: String)]) -> Void) {
+        if let p = myPlaylists, Date().timeIntervalSince(myPlaylistsAt) < 600 { done(p); return }
+        var all: [(name: String, uri: String)] = []
+        func page(_ offset: Int) {
+            get("/me/playlists", [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "offset", value: String(offset))]) { json in
+                let items = (json?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                for p in items { if let n = p["name"] as? String, let u = p["uri"] as? String { all.append((n, u)) } }
+                if items.count == 50 && offset < 150 { page(offset + 50) } else {
+                    self.myPlaylists = all; self.myPlaylistsAt = Date(); done(all)
+                }
+            }
+        }
+        page(0)
+    }
+
+    /// Best of the user's playlists for a spoken name: exact, then one name containing the other
+    private func matchMine(_ query: String, in list: [(name: String, uri: String)]) -> (name: String, uri: String)? {
+        let q = Self.norm(query)
+        guard !q.isEmpty else { return nil }
+        if let p = list.first(where: { Self.norm($0.name) == q }) { return p }
+        if let p = list.first(where: { Self.norm($0.name).contains(q) }) { return p }
+        return list.first { let n = Self.norm($0.name); return n.count >= 3 && q.contains(n) }
+    }
+
+    /// URI and display name of the best match. Liked songs and the user's own playlists come first.
+    func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
+        if kind == .liked {
+            let play = { (id: String) in done("spotify:user:\(id):collection", "Любимые треки") }
+            if let id = userID { play(id); return }
+            get("/me", []) { json in
+                guard let id = json?["id"] as? String else { done(nil, nil); return }
+                self.userID = id
+                play(id)
+            }
+            return
+        }
         let search = {
-            self.get("/search", [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: kind.rawValue),
+            let type = kind == .liked ? "track" : kind.rawValue
+            self.get("/search", [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: type),
                                  URLQueryItem(name: "limit", value: "5")]) { json in
-                let items = ((json?[kind.rawValue + "s"] as? [String: Any])?["items"] as? [Any])?
+                let items = ((json?[type + "s"] as? [String: Any])?["items"] as? [Any])?
                     .compactMap { $0 as? [String: Any] } ?? []
                 guard let best = items.first, let uri = best["uri"] as? String else { done(nil, nil); return }
                 var name = best["name"] as? String ?? query
@@ -200,16 +245,14 @@ final class SpotifyAPI {
                 done(uri, name)
             }
         }
-        guard kind == .playlist else { search(); return }
-        get("/me/playlists", [URLQueryItem(name: "limit", value: "50")]) { json in
-            let mine = (json?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
-            let q = query.lowercased()
-            if let p = mine.first(where: { ($0["name"] as? String)?.lowercased().contains(q) == true }),
-               let uri = p["uri"] as? String {
-                done(uri, p["name"] as? String)
-            } else {
-                search()
-            }
+        // Playlists, "my …" and phrases without a kind: the user's own playlists win
+        guard kind == .playlist || own else { search(); return }
+        loadMyPlaylists { list in
+            if let p = self.matchMine(query, in: list) { done(p.uri, p.name) }
+            else if mine && kind == .track {
+                // "my X" that is not a playlist name: search it as a playlist after all
+                self.find(.playlist, query, done: done)
+            } else { search() }
         }
     }
 
@@ -232,13 +275,19 @@ private extension Data {
 
 enum VoiceCommand: Equatable {
     case pause, resume, next, previous, like
-    case play(SpotifyAPI.Kind, String)
+    /// mine: said "мой/my"; own: check the user's playlists first (no explicit kind was said)
+    case play(SpotifyAPI.Kind, String, mine: Bool, own: Bool)
 
     /// Understands Russian and English phrases
     static func parse(_ phrase: String) -> VoiceCommand? {
         var t = " " + phrase.lowercased().replacingOccurrences(of: "ё", with: "е")
             .components(separatedBy: CharacterSet.punctuationCharacters).joined() + " "
         func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        // The user's liked songs
+        if has([" любимые трек", " любимые песн", " любимую музык", " мои лайк", " лайкнут", " понравивш", " избранн",
+                " liked songs", " my likes", " favorite songs", " favourite songs", " favorite tracks", " favourite tracks"]) {
+            return .play(.liked, "liked", mine: true, own: true)
+        }
         let simple = t.split(separator: " ").count <= 3
         if simple {
             if has([" пауз", " стоп", " останови", " pause", " stop"]) { return .pause }
@@ -252,7 +301,13 @@ enum VoiceCommand: Equatable {
                   " play ", " put on ", " start "] {
             t = t.replacingOccurrences(of: v, with: " ")
         }
+        var mine = false
+        for w in [" мои ", " мой ", " мою ", " моя ", " моё ", " мое ", " my "] where t.contains(w) {
+            mine = true
+            t = t.replacingOccurrences(of: w, with: " ")
+        }
         var kind = SpotifyAPI.Kind.track
+        var explicitKind = false
         let kinds: [(SpotifyAPI.Kind, [String])] = [
             (.album, [" альбом ", " album "]),
             (.playlist, [" плейлист ", " playlist ", " подборку "]),
@@ -262,12 +317,14 @@ enum VoiceCommand: Equatable {
         outer: for (k, words) in kinds {
             for w in words where t.contains(w) {
                 kind = k
+                explicitKind = true
                 t = t.replacingOccurrences(of: w, with: " ")
                 break outer
             }
         }
         let q = t.split(separator: " ").joined(separator: " ")
-        return q.isEmpty ? nil : .play(kind, q)
+        // No "песню/альбом/…": a name of one of the user's playlists wins over a song search
+        return q.isEmpty ? nil : .play(kind, q, mine: mine, own: mine || !explicitKind)
     }
 }
 
@@ -321,6 +378,7 @@ final class VoiceAssistant: ObservableObject {
         transcript = ""
         status = ""
         listening = true
+        Self.sound("Tink")                                   // started listening
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self = self, self.listening else { return }
@@ -354,8 +412,9 @@ final class VoiceAssistant: ObservableObject {
         guard listening else { return }
         let phrase = transcript
         cleanup()
-        guard !phrase.isEmpty else { show("Ничего не услышал"); return }
-        guard let cmd = VoiceCommand.parse(phrase) else { show("Не понял: \(phrase)"); return }
+        guard !phrase.isEmpty else { Self.sound("Funk"); show("Ничего не услышал"); return }
+        guard let cmd = VoiceCommand.parse(phrase) else { Self.sound("Funk"); show("Не понял: \(phrase)"); return }
+        Self.sound("Pop")                                    // heard you
         run(cmd)
     }
 
@@ -366,26 +425,33 @@ final class VoiceAssistant: ObservableObject {
         case .next: spotify.next(); show("Следующий трек")
         case .previous: spotify.previous(); show("Предыдущий трек")
         case .like: spotify.like(); show("Лайк")
-        case .play(let kind, let q):
+        case .play(let kind, let q, let mine, let own):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
                 show("Войдите в Spotify: Настройки → Голос"); return
             }
             show("Ищу: \(q)…", keep: true)
-            api.find(kind, q) { [weak self] uri, name in
+            api.find(kind, q, mine: mine, own: own) { [weak self] uri, name in
                 guard let self = self else { return }
-                guard let uri = uri else { self.show("Не нашёл: \(q)"); return }
+                guard let uri = uri else { Self.sound("Funk"); self.show("Не нашёл: \(q)"); return }
                 self.spotify.play(uri: uri)
                 let what: String
                 switch kind {
                 case .album: what = "альбом"
                 case .playlist: what = "плейлист"
                 case .artist: what = "артиста"
-                case .track: what = ""
+                case .track, .liked: what = ""
                 }
                 self.show(("Включаю " + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
             }
         }
+    }
+
+    /// Short system sounds as feedback (quiet, no files shipped)
+    static func sound(_ name: String) {
+        guard let s = NSSound(named: NSSound.Name(name)) else { return }
+        s.volume = 0.6
+        s.play()
     }
 
     private func show(_ text: String, keep: Bool = false) {
