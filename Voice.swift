@@ -29,8 +29,8 @@ enum Keychain {
     static func set(_ account: String, _ value: String?) {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
-        SecItemDelete(q as CFDictionary)
-        guard let v = value, let d = v.data(using: .utf8) else { return }
+        guard let v = value, let d = v.data(using: .utf8) else { SecItemDelete(q as CFDictionary); return }
+        if SecItemUpdate(q as CFDictionary, [kSecValueData as String: d] as CFDictionary) == errSecSuccess { return }
         var add = q
         add[kSecValueData as String] = d
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -54,7 +54,22 @@ final class SpotifyAPI {
             onChange?()
         }
     }
-    var isLoggedIn: Bool { Keychain.get("refresh") != nil }
+    /// The refresh token, read from the Keychain once per launch: every read of an item made by another
+    /// build can make macOS ask for the login password
+    private var refreshLoaded = false
+    private var refreshCache: String?
+    private var refreshToken: String? {
+        get {
+            if !refreshLoaded { refreshCache = Keychain.get("refresh"); refreshLoaded = true }
+            return refreshCache
+        }
+        set {
+            guard newValue != refreshToken else { return }     // Spotify often returns the same token
+            refreshCache = newValue; refreshLoaded = true
+            Keychain.set("refresh", newValue)
+        }
+    }
+    var isLoggedIn: Bool { refreshToken != nil }
     var onChange: (() -> Void)?
     private(set) var lastError: String?
 
@@ -65,7 +80,7 @@ final class SpotifyAPI {
     private var listener: NWListener?
 
     func logout() {
-        Keychain.set("refresh", nil)
+        refreshToken = nil
         accessToken = nil
         onChange?()
     }
@@ -149,13 +164,13 @@ final class SpotifyAPI {
                 guard let self = self else { return }
                 guard let access = json?["access_token"] as? String else {
                     self.lastError = (json?["error_description"] as? String) ?? (json?["error"] as? String) ?? "нет связи со Spotify"
-                    if (json?["error"] as? String) == "invalid_grant" { Keychain.set("refresh", nil) }
+                    if (json?["error"] as? String) == "invalid_grant" { self.refreshToken = nil }
                     self.onChange?()
                     done(nil); return
                 }
                 self.accessToken = access
                 self.accessExpiry = Date().addingTimeInterval(Double(json?["expires_in"] as? Int ?? 3600) - 60)
-                if let r = json?["refresh_token"] as? String { Keychain.set("refresh", r) }
+                if let r = json?["refresh_token"] as? String { self.refreshToken = r }
                 self.lastError = nil
                 self.onChange?()
                 done(access)
@@ -165,7 +180,7 @@ final class SpotifyAPI {
 
     private func withToken(_ done: @escaping (String?) -> Void) {
         if let t = accessToken, Date() < accessExpiry { done(t); return }
-        guard let refresh = Keychain.get("refresh"), !clientID.isEmpty else { done(nil); return }
+        guard let refresh = refreshToken, !clientID.isEmpty else { done(nil); return }
         token(["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID], done: done)
     }
 
