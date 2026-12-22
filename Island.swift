@@ -31,6 +31,11 @@ var eqMode: EqMode = EqMode(rawValue: UserDefaults.standard.object(forKey: "eqMo
     didSet { UserDefaults.standard.set(eqMode.rawValue, forKey: "eqMode") }
 }
 
+/// 0...100: how softly the equalizer bars rise and fall
+var eqSmoothness: Int = UserDefaults.standard.object(forKey: "eqSmoothness") as? Int ?? 65 {
+    didSet { UserDefaults.standard.set(eqSmoothness, forKey: "eqSmoothness") }
+}
+
 /// The island, once the app has started
 var island: IslandController?
 
@@ -325,6 +330,8 @@ final class Spectrum {
     private var ringPos = 0
     private var levels = [Float](repeating: 0, count: Spectrum.bands)
     private var lastFFT: CFTimeInterval = 0
+    /// Copied from the setting on the main thread; read on `queue`
+    var smoothness = eqSmoothness
 
     init() {
         window = [Float](repeating: 0, count: n)
@@ -475,6 +482,9 @@ final class Spectrum {
             }
         }
         // Log-spaced bands from 45 Hz to 15 kHz
+        let smooth = Float(min(max(smoothness, 0), 100)) / 100
+        let attack = 0.75 - 0.55 * smooth          // share of the gap closed per frame going up
+        let release = 0.45 - 0.37 * smooth         // ... and coming down
         let binHz = sampleRate / Float(n)
         let lo: Float = 45, hi: Float = 15000
         let count = Spectrum.bands
@@ -482,13 +492,18 @@ final class Spectrum {
             let f0 = lo * powf(hi / lo, Float(b) / Float(count))
             let f1 = lo * powf(hi / lo, Float(b + 1) / Float(count))
             let i0 = max(1, Int(f0 / binHz)), i1 = min(half - 1, max(i0, Int(f1 / binHz)))
-            var peak: Float = 0
-            for i in i0...i1 { peak = max(peak, mags[i]) }
+            // RMS of the band's bins: steadier than the single loudest bin
+            var sum: Float = 0
+            for i in i0...i1 { sum += mags[i] * mags[i] }
+            let rms = sqrtf(sum / Float(i1 - i0 + 1))
             // Amplitude in dBFS, tilted up ~3 dB per octave: music has much less energy up high
-            var db = 20 * log10f(peak / Float(n) + 1e-9)
+            var db = 20 * log10f(rms / Float(n) + 1e-9)
             db += 3 * log2f(sqrtf(f0 * f1) / 200)
-            let v = min(max((db + 58) / 46, 0), 1)
-            levels[b] = max(v, levels[b] * 0.8)       // fast attack, smooth fall
+            let v = min(max((db + 60) / 48, 0), 1)
+            // Rise and fall eased toward the new value; the smoother, the slower
+            let old = levels[b]
+            let k = v > old ? attack : release
+            levels[b] = old + (v - old) * k
         }
         let out = levels
         DispatchQueue.main.async { [weak self] in self?.onLevels?(out) }
@@ -533,6 +548,7 @@ final class IslandModel: ObservableObject {
     /// Starts or stops the audio work so that it runs only while the island shows a playing track:
     /// on pause, with Spotify closed or with the island hidden nothing runs at all
     func update() {
+        spectrum.smoothness = eqSmoothness
         let want = active && spotify.playing && eqMode != .off
         if want {
             if eqMode == .animation {
@@ -565,7 +581,8 @@ final class IslandModel: ObservableObject {
         withAnimation(.easeInOut(duration: 1.0 / 12)) {
             levels = levels.enumerated().map { i, v in
                 let target = Float.random(in: 0.15...0.85) * (1 - Float(i) / Float(Spectrum.bands) * 0.5)
-                return v * 0.5 + target * 0.5
+                let k = 0.6 - 0.45 * Float(eqSmoothness) / 100
+                return v + (target - v) * k
             }
         }
     }

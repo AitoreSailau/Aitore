@@ -647,6 +647,10 @@ final class SettingsWindow {
                 note("Показывает, что играет в Spotify. Наведите мышь — откроется плеер."),
                 islandOn,
                 labelRow("Эквалайзер", eq),
+                labelRow("Плавность", slider(0, 100, eqSmoothness, unit: " %") {
+                    eqSmoothness = $0
+                    island?.model.update()
+                }),
                 note("На паузе и при закрытом Spotify захват звука полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
             ])
         ])
