@@ -687,25 +687,25 @@ final class SettingsWindow {
         refresh()
         // Optional: Claude for free-form requests
         let brain = ClaudeBrain.shared
-        let ch = NSTextField(labelWithString: "Claude (по желанию)")
+        let ch = NSTextField(labelWithString: "Умный помощник (по желанию)")
         ch.font = NSFont.boldSystemFont(ofSize: 13)
         let keyField = NSSecureTextField(string: "")
-        keyField.placeholderString = brain.isOn ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-ant-…"
+        keyField.placeholderString = brain.isOn ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-or-… или sk-ant-…"
         keyField.widthAnchor.constraint(equalToConstant: 250).isActive = true
         keyField.cell?.sendsActionOnEndEditing = true
-        let brainStatus = NSTextField(labelWithString: brain.isOn ? "Claude Haiku 5.5: включён ✓" : "Claude: выключен (работает простой разбор фраз)")
+        let brainStatus = NSTextField(labelWithString: brain.isOn ? "\(brain.providerName): включён ✓" : "Выключен (работает простой разбор фраз)")
         bind(keyField) {
             guard !keyField.stringValue.isEmpty else { return }
             brain.apiKey = keyField.stringValue
             keyField.stringValue = ""
             keyField.placeholderString = "ключ сохранён — вставьте новый, чтобы заменить"
-            brainStatus.stringValue = "Claude Haiku 5.5: включён ✓"
+            brainStatus.stringValue = "\(brain.providerName): включён ✓"
         }
         let removeKey = NSButton(title: "Удалить ключ", target: nil, action: nil)
         bind(removeKey) {
             brain.apiKey = nil
-            keyField.placeholderString = "sk-ant-…"
-            brainStatus.stringValue = "Claude: выключен (работает простой разбор фраз)"
+            keyField.placeholderString = "sk-or-… или sk-ant-…"
+            brainStatus.stringValue = "Выключен (работает простой разбор фраз)"
         }
 
         let voicePage = page([
@@ -722,7 +722,7 @@ final class SettingsWindow {
             separator(),
             vstack([
                 ch,
-                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом. Платно, по факту: доли цента за команду.\nКлюч: platform.claude.com → API Keys. Хранится в связке ключей macOS."),
+                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5. Ключ хранится в связке ключей."),
                 labelRow("API-ключ", keyField),
                 removeKey,
                 brainStatus,
