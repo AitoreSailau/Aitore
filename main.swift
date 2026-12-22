@@ -679,6 +679,7 @@ final class SettingsWindow {
             v.widthAnchor.constraint(equalToConstant: IslandExample.size.width).isActive = true
             exampleViews = [v]
         }
+        let src = SourcePrefs.shared
         let barColors = NSPopUpButton(frame: .zero, pullsDown: false)
         barColors.addItems(withTitles: BarColors.allCases.map { $0.title })
         barColors.selectItem(at: ip.barColors.rawValue)
@@ -691,14 +692,23 @@ final class SettingsWindow {
         }
         let music = page(exampleViews + [
             vstack([
-                note("Показывает, что играет в Spotify. Наведите мышь — откроется плеер."),
+                note("Показывает, что сейчас играет. Наведите мышь — откроется плеер."),
                 islandOn,
                 labelRow("Эквалайзер", eq),
                 labelRow("Плавность", slider(0, 100, eqSmoothness, unit: " %") {
                     eqSmoothness = $0
                     island?.model.update()
                 }),
-                note("На паузе и при закрытом Spotify захват звука полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+                note("Слушает только плеер, а не все звуки Mac. На паузе захват полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+            ]),
+            separator(),
+            vstack([
+                header("Откуда брать музыку"),
+                checkbox("Spotify", src.spotify) { src.spotify = $0 },
+                checkbox("Apple Music", src.music) { src.music = $0 },
+                checkbox("Другие плееры: Яндекс Музыка, Tidal, Deezer…", src.others) { src.others = $0 },
+                checkbox("Музыка в браузере", src.browsers) { src.browsers = $0 },
+                note("Если играет несколько, показывается тот, что включили последним. Видео, звонки\nи подкасты не показываются. В браузере музыка узнаётся по артисту и альбому."),
             ]),
             separator(),
             vstack([
@@ -876,6 +886,8 @@ final class SettingsWindow {
         }
         let lockPage = page(lockViews)
 
+        let supportPage = page([NSHostingView(rootView: SupportPage())])
+
         let split = SettingsSplitView(sections: [
             .group("Вибрация"),
             .init(title: "Enter и пробел", symbol: "return", page: keys.view),
@@ -888,13 +900,15 @@ final class SettingsWindow {
             .init(title: "Темы караоке", symbol: "sparkles", page: themesPage.view),
             .init(title: "Экран блокировки", symbol: "lock.fill", page: lockPage.view),
             .init(title: "Голос", symbol: "mic", page: voicePage.view),
+            .group("Aitore"),
+            .init(title: "Поддержать", symbol: "heart.fill", page: supportPage.view),
         ], selected: selected)
         split.onSelect = { [weak self] in self?.selected = $0 }
 
         // Keep the size the user chose when the pages are rebuilt
         let size = window.contentView is SettingsSplitView ? window.contentRect(forFrameRect: window.frame).size : nil
         let w = SettingsSplitView.sidebarWidth + 24
-            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, lockPage, voicePage].map { $0.size.width }.max() ?? 540)
+            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, lockPage, voicePage, supportPage].map { $0.size.width }.max() ?? 540)
         window.contentView = split
         window.contentMinSize = NSSize(width: w, height: 420)
         window.setContentSize(size ?? NSSize(width: w, height: 680))

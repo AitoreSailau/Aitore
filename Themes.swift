@@ -501,7 +501,7 @@ final class ThemeEditor: ObservableObject {
 struct ThemesPage: View {
     @ObservedObject var store = ThemeStore.shared
     @ObservedObject var editor: ThemeEditor
-    let spotify: Spotify
+    let spotify: Player
     @StateObject private var sample = Lyrics.sample()
 
     private var index: Int? { store.themes.firstIndex { $0.id == editor.selected } ?? store.themes.indices.first }
@@ -572,7 +572,7 @@ struct ThemesPage: View {
 
 struct ThemeDetails: View {
     @Binding var theme: LyricsTheme
-    let spotify: Spotify
+    let spotify: Player
     let sample: Lyrics
     @State private var saved = false
 

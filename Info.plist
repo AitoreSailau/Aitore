@@ -15,7 +15,7 @@
   <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Aitore слушает голосовую команду, только пока вы нажали кнопку микрофона в островке.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Aitore распознаёт голосовые команды для Spotify: «включи альбом …», «пауза», «дальше».</string>
-  <key>NSAppleEventsUsageDescription</key><string>Aitore показывает трек из Spotify и управляет воспроизведением в музыкальном островке.</string>
-  <key>NSAudioCaptureUsageDescription</key><string>Aitore слушает звук Spotify, чтобы эквалайзер в островке двигался в такт музыке.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Aitore показывает трек из Spotify или Apple Music и управляет воспроизведением в музыкальном островке.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Aitore слушает звук музыкального плеера, чтобы эквалайзер в островке двигался в такт музыке.</string>
 </dict>
 </plist>

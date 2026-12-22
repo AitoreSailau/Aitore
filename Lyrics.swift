@@ -4,7 +4,7 @@ import Combine
 
 // MARK: - Lyrics
 //
-// Lyrics of the Spotify track from LRCLIB (lrclib.net: free, no key). Synced lyrics highlight the
+// Lyrics of the current track from LRCLIB (lrclib.net: free, no key). Synced lyrics highlight the
 // line being sung. Nothing is fetched while the lyrics window is closed.
 
 /// Look of the lyrics window, shared by the window's own controls and the settings
@@ -142,7 +142,7 @@ final class Lyrics: ObservableObject {
     }
 
     /// Follows the playback position 4 times a second, only while the window is open and music plays
-    func follow(_ spotify: Spotify, active: Bool) {
+    func follow(_ spotify: Player, active: Bool) {
         ticker?.invalidate(); ticker = nil
         guard active, synced else { return }
         let tick = { [weak self, weak spotify] in
@@ -162,7 +162,7 @@ final class Lyrics: ObservableObject {
 // MARK: Lyrics view
 
 struct LyricsView: View {
-    @ObservedObject var spotify: Spotify
+    @ObservedObject var spotify: Player
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var prefs = LyricsPrefs.shared
     @ObservedObject var themes = ThemeStore.shared
@@ -304,13 +304,13 @@ struct LyricsView: View {
 
 final class LyricsWindow: NSObject, NSWindowDelegate {
     let lyrics = Lyrics()
-    private let spotify: Spotify
+    private let spotify: Player
     private var panel: NSPanel?
     private var bag: [AnyCancellable] = []
 
     var isOpen: Bool { panel?.isVisible == true }
 
-    init(spotify: Spotify) {
+    init(spotify: Player) {
         self.spotify = spotify
         super.init()
         // New track, play/pause or seek: reload and re-follow, but only while the window is open

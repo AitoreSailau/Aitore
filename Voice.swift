@@ -702,7 +702,7 @@ final class VoiceAssistant: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var status = ""      // shown in the island for a moment after a command
 
-    private let spotify: Spotify
+    private let spotify: Player
     private var engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -733,7 +733,7 @@ final class VoiceAssistant: ObservableObject {
         memory.filter { Date().timeIntervalSince($0.at) < Self.memoryAge }.map { $0.text }
     }
 
-    init(spotify: Spotify) { self.spotify = spotify }
+    init(spotify: Player) { self.spotify = spotify }
 
     func toggle() { listening ? finish() : start() }
 
@@ -897,7 +897,7 @@ final class VoiceAssistant: ObservableObject {
                 show("Войдите в Spotify: Настройки → Голос"); return
             }
             guard spotify.currentURI.hasPrefix("spotify:track:") else {
-                Self.sound("Funk"); show("Сначала включите какой-нибудь трек"); return
+                Self.sound("Funk"); show(spotify.hasTrack ? "Это пока работает только со Spotify" : "Сначала включите какой-нибудь трек"); return
             }
             show(scope == .album ? "Ищу другой трек из альбома…" : "Ищу другой трек…", keep: true)
             api.another(than: spotify.currentURI, scope: scope) { [weak self] uri, name in

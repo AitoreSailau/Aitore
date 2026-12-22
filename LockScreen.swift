@@ -37,7 +37,7 @@ final class LockPrefs: ObservableObject {
 // MARK: View
 
 struct LockView: View {
-    @ObservedObject var spotify: Spotify
+    @ObservedObject var spotify: Player
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var prefs = LockPrefs.shared
     @ObservedObject var themes = ThemeStore.shared
@@ -268,7 +268,7 @@ private final class LockSpace {
 final class LockScreen {
     let state = LockState()
     let lyrics = Lyrics()
-    private let spotify: Spotify
+    private let spotify: Player
     private let prefs = LockPrefs.shared
     private var panel: NSPanel?
     private lazy var space = LockSpace()
@@ -282,7 +282,7 @@ final class LockScreen {
     /// The user looks at the example from the settings; ends by itself
     private var trialEnds: Date?
 
-    init(spotify: Spotify) {
+    init(spotify: Player) {
         self.spotify = spotify
         let center = DistributedNotificationCenter.default()
         center.addObserver(self, selector: #selector(didLock), name: .init("com.apple.screenIsLocked"), object: nil, suspensionBehavior: .deliverImmediately)
@@ -397,7 +397,7 @@ final class LockScreen {
 
 struct LockPage: View {
     @ObservedObject var prefs = LockPrefs.shared
-    let spotify: Spotify
+    let spotify: Player
     let tryOut: () -> Void
     @StateObject private var sample = Lyrics.sample()
     @StateObject private var state = LockState()
