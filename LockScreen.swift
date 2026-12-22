@@ -25,12 +25,12 @@ final class LockPrefs: ObservableObject {
     @Published var fontSize = d.object(forKey: "lockFontSize") as? Double ?? 34 { didSet { Self.d.set(fontSize, forKey: "lockFontSize") } }
     @Published var clock = d.object(forKey: "lockClock") as? Bool ?? true { didSet { Self.d.set(clock, forKey: "lockClock") } }
     /// Cover the place of the password too, until the mouse or a key is touched
-    @Published var coverPassword = d.bool(forKey: "lockCoverPassword") { didSet { Self.d.set(coverPassword, forKey: "lockCoverPassword") } }
+    @Published var coverPassword = d.object(forKey: "lockCoverPassword") as? Bool ?? true { didSet { Self.d.set(coverPassword, forKey: "lockCoverPassword") } }
     @Published var keepAwake = d.bool(forKey: "lockKeepAwake") { didSet { Self.d.set(keepAwake, forKey: "lockKeepAwake") } }
 
     func reset() {
         onlyPlaying = true; background = .blur; dim = 0.35; lyrics = true; fontSize = 34
-        clock = true; coverPassword = false; keepAwake = false
+        clock = true; coverPassword = true; keepAwake = false
     }
 }
 
@@ -67,6 +67,8 @@ struct LockView: View {
                     }
                     .mask(PasswordGap(open: state.passwordOpen))
                 }
+                PasswordRim(open: state.passwordOpen)
+                    .animation(.easeInOut(duration: 0.4), value: state.passwordOpen)
                 HStack(spacing: w * 0.05) {
                     player(cover: min(w * 0.29, h * 0.46))
                     if withText {
@@ -167,22 +169,43 @@ private extension View {
     func clippedToBounds() -> some View { Color.clear.overlay(self).clipped() }
 }
 
-/// Everything but a soft hole at the bottom centre, where macOS shows the user and the password field
+/// Where macOS shows the user's picture and the password field, as a card at the bottom centre
+private enum PasswordCard {
+    static let radius: CGFloat = 34
+    static func size(_ g: CGSize) -> CGSize { CGSize(width: 268, height: g.height * 0.185) }
+    static func center(_ g: CGSize) -> CGPoint { CGPoint(x: g.width / 2, y: g.height * 0.895) }
+}
+
+/// Everything but the card. The card keeps a part of the background, so it looks like dark glass over
+/// the lock screen and not like a hole; what macOS draws there shines through.
 struct PasswordGap: View {
     let open: Bool
     var body: some View {
         GeometryReader { g in
             ZStack {
                 Color.black
-                RoundedRectangle(cornerRadius: 60, style: .continuous)
-                    .frame(width: 380, height: g.size.height * 0.23 + 60)
-                    .position(x: g.size.width / 2, y: g.size.height * 0.885 + 30)
-                    .blur(radius: 26)
-                    .opacity(open ? 1 : 0)
+                RoundedRectangle(cornerRadius: PasswordCard.radius, style: .continuous)
+                    .frame(width: PasswordCard.size(g.size).width, height: PasswordCard.size(g.size).height)
+                    .position(PasswordCard.center(g.size))
+                    .opacity(open ? 0.58 : 0)
                     .blendMode(.destinationOut)
             }
             .compositingGroup()
         }
+    }
+}
+
+/// A fine bright rim around the card
+struct PasswordRim: View {
+    let open: Bool
+    var body: some View {
+        GeometryReader { g in
+            RoundedRectangle(cornerRadius: PasswordCard.radius, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                .frame(width: PasswordCard.size(g.size).width, height: PasswordCard.size(g.size).height)
+                .position(PasswordCard.center(g.size))
+        }
+        .opacity(open ? 1 : 0)
     }
 }
 
@@ -254,6 +277,8 @@ final class LockScreen {
     private var timer: Timer?
     private var assertion: IOPMAssertionID = 0
     private(set) var shown = false
+    /// The card for the password stays until then whatever the mouse does: after locking and after waking up
+    private var cardUntil = Date.distantPast
     /// The user looks at the example from the settings; ends by itself
     private var trialEnds: Date?
 
@@ -262,6 +287,9 @@ final class LockScreen {
         let center = DistributedNotificationCenter.default()
         center.addObserver(self, selector: #selector(didLock), name: .init("com.apple.screenIsLocked"), object: nil, suspensionBehavior: .deliverImmediately)
         center.addObserver(self, selector: #selector(didUnlock), name: .init("com.apple.screenIsUnlocked"), object: nil, suspensionBehavior: .deliverImmediately)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.cardUntil = Date().addingTimeInterval(8)
+        }
         // Both tell of a change before it is made: look at the values afterwards
         spotify.objectWillChange.merge(with: prefs.objectWillChange).receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async { self?.sync() }
@@ -322,7 +350,8 @@ final class LockScreen {
         NSAnimationContext.runAnimationGroup { $0.duration = 0.5; p.animator().alphaValue = 1 }
         panel = p
         state.passwordOpen = true
-        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.tick() }
+        cardUntil = Date().addingTimeInterval(4)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     private func hide() {
@@ -349,7 +378,7 @@ final class LockScreen {
         // How long ago the mouse or a key was touched; which key is neither known nor asked
         let idle = [CGEventType.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
-        let open = !prefs.coverPassword || idle < 6
+        let open = !prefs.coverPassword || idle < 6 || Date() < cardUntil
         if state.passwordOpen != open { state.passwordOpen = open }
     }
 
@@ -382,8 +411,8 @@ struct LockPage: View {
         VStack(alignment: .leading, spacing: 9) {
             LockView(spotify: spotify, lyrics: sample, state: state, example: true)
                 .frame(width: Self.size.width, height: Self.size.height)
+                .background(alignment: .bottom) { password.padding(.bottom, 46) }
                 .background(LinearGradient(colors: [Color(red: 0.25, green: 0.32, blue: 0.55), Color(red: 0.13, green: 0.14, blue: 0.3)], startPoint: .top, endPoint: .bottom))
-                .overlay(alignment: .bottom) { password.padding(.bottom, 62).opacity(prefs.coverPassword ? 0 : 1) }
                 .scaleEffect(Self.scale)
                 .frame(width: Self.size.width * Self.scale, height: Self.size.height * Self.scale)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -405,7 +434,7 @@ struct LockPage: View {
             Toggle("Часы и дата", isOn: $prefs.clock)
             Divider()
             Toggle("Скрывать, когда музыка на паузе", isOn: $prefs.onlyPlaying)
-            Toggle("Закрывать место пароля, пока не тронешь мышь или клавиатуру", isOn: $prefs.coverPassword)
+            Toggle("Показывать место пароля, только когда тронешь мышь или клавиатуру", isOn: $prefs.coverPassword)
             Toggle("Не гасить экран, пока играет музыка (сильнее расходует батарею)", isOn: $prefs.keepAwake)
             Button("Вернуть как было") { prefs.reset() }
         }

@@ -917,6 +917,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var updateTimer: Timer?
     private var updater: Updater!
 
+    /// The island with equalizer bars cut out of it; a template, so macOS colours it for light and dark
+    static func menuIcon() -> NSImage {
+        let i = NSImage(size: NSSize(width: 20, height: 16), flipped: false) { _ in
+            let p = NSBezierPath(roundedRect: NSRect(x: 1, y: 1.5, width: 18, height: 13), xRadius: 4.5, yRadius: 4.5)
+            p.append(NSBezierPath(rect: NSRect(x: 1, y: 9, width: 18, height: 5.5)))       // flat top, like the notch
+            p.windingRule = .nonZero
+            NSColor.black.setFill()
+            p.fill()
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+            for (k, h) in [4.0, 8, 5.5, 3].enumerated() {
+                NSBezierPath(roundedRect: NSRect(x: 4.1 + Double(k) * 3.4, y: 8 - h / 2, width: 1.7, height: h), xRadius: 0.85, yRadius: 0.85).fill()
+            }
+            return true
+        }
+        i.isTemplate = true
+        return i
+    }
+
     /// A menu bar app has no visible main menu, but ⌘V, ⌘C, ⌘A… in text fields and ⌘W come from it
     static func makeMainMenu() -> NSMenu {
         let main = NSMenu()
@@ -938,7 +956,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = AppDelegate.makeMainMenu()
-        statusItem.button?.title = "⌨︎"
+        statusItem.button?.image = AppDelegate.menuIcon()
+        statusItem.button?.setAccessibilityLabel("Sabina")
 
         updater = Updater(autoInstall: { autoUpdate }, quit: { NSApp.terminate(nil) })
         updater.onChange = { [weak self] in self?.refreshUpdateItem() }

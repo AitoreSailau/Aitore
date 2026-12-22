@@ -13,7 +13,8 @@ cd "$(dirname "$0")"
 APP="build/Sabina.app"
 SIGN="${SIGN_IDENTITY:--}"
 rm -rf build
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp AppIcon.icns "$APP/Contents/Resources/"      # drawn by tools/icon.swift
 
 swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/sabina_arm
 swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/sabina_x86
