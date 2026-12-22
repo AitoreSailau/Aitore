@@ -11,12 +11,13 @@ final class LetterLayout {
     struct Hat { let center: CGPoint; let width: CGFloat; let angle: Double }      // center of the brim
 
     let size: CGSize
-    let glyphs: CGPath          // y grows downwards, like in SwiftUI
+    let pad: CGFloat            // room around the line for hats, snow and glyphs that stick out
+    let rows: [(CTLine, CGPoint)]       // y grows downwards
     let snow: CGPath
     let hats: [Hat]
 
-    private init(size: CGSize, glyphs: CGPath, snow: CGPath, hats: [Hat]) {
-        self.size = size; self.glyphs = glyphs; self.snow = snow; self.hats = hats
+    private init(size: CGSize, pad: CGFloat, rows: [(CTLine, CGPoint)], snow: CGPath, hats: [Hat]) {
+        self.size = size; self.pad = pad; self.rows = rows; self.snow = snow; self.hats = hats
     }
 
     private static let cache: NSCache<NSString, LetterLayout> = {
@@ -35,9 +36,8 @@ final class LetterLayout {
         }
     }
 
-    /// nil when a letter has no outline (emoji in the text): such a line is drawn as usual
-    static func make(_ text: String, theme t: LyricsTheme, fontSize: CGFloat, width: CGFloat, centered: Bool) -> LetterLayout? {
-        guard width > 20, !text.isEmpty else { return nil }
+    static func make(_ text: String, theme t: LyricsTheme, fontSize: CGFloat, width: CGFloat, centered: Bool) -> LetterLayout {
+        let width = max(width, 20)
         let key = "\(text)|\(fontSize)|\(Int(width))|\(centered)|\(t.face)|\(t.textSnow)|\(Int(t.textSnowAmount))|\(t.letterHat.isEmpty)|\(Int(t.letterHatAmount))" as NSString
         if let c = cache.object(forKey: key) { return c }
 
@@ -50,7 +50,8 @@ final class LetterLayout {
         case .mono: design = .monospaced
         }
         let font = base.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: fontSize) } ?? base
-        let string = NSAttributedString(string: text, attributes: [.font: font])
+        let string = NSAttributedString(string: text, attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
         let setter = CTTypesetterCreateWithAttributedString(string)
         let hatted = !t.letterHat.isEmpty && t.letterHatAmount > 0
         let snowy = t.textSnow != .none && t.textSnowAmount > 0
@@ -58,7 +59,8 @@ final class LetterLayout {
         let height = font.ascender - font.descender + font.leading
         let footroom = snowy && t.textSnow != .top ? fontSize * 0.08 : 0
 
-        let glyphs = CGMutablePath(), snow = CGMutablePath()
+        let snow = CGMutablePath()
+        var rows: [(CTLine, CGPoint)] = []
         var hats: [Hat] = []
         var dice = Dice(text)
         var start = 0, y: CGFloat = 0
@@ -68,15 +70,16 @@ final class LetterLayout {
             let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
             let x0 = centered ? max((width - w) / 2, 0) : 0
             let baseline = y + headroom + font.ascender
+            rows.append((line, CGPoint(x: x0, y: baseline)))
             let path = CGMutablePath()
             var letters: [CGRect] = []
-            for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            if snowy || hatted { for run in CTLineGetGlyphRuns(line) as! [CTRun] {
                 let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: 0)
                 let attrs = CTRunGetAttributes(run) as NSDictionary
                 let f = attrs[kCTFontAttributeName as String] as! CTFont
                 var g = [CGGlyph](repeating: 0, count: count), p = [CGPoint](repeating: .zero, count: count), idx = [CFIndex](repeating: 0, count: count)
                 CTRunGetGlyphs(run, all, &g); CTRunGetPositions(run, all, &p); CTRunGetStringIndices(run, all, &idx)
-                if CTFontGetSymbolicTraits(f).contains(.traitColorGlyphs) { return nil }
+                if CTFontGetSymbolicTraits(f).contains(.traitColorGlyphs) { continue }        // emoji have no outline
                 for i in 0..<count {
                     guard let o = CTFontCreatePathForGlyph(f, g[i], nil), !o.isEmpty else { continue }
                     let m = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: x0 + p[i].x, ty: baseline - p[i].y)
@@ -84,14 +87,13 @@ final class LetterLayout {
                     let ch = (text as NSString).substring(with: NSRange(location: idx[i], length: 1))
                     if ch.rangeOfCharacter(from: .alphanumerics) != nil { letters.append(o.boundingBoxOfPath.applying(m)) }
                 }
-            }
-            glyphs.addPath(path)
+            } }
             if snowy, !path.isEmpty { addSnow(to: snow, on: path, theme: t, fontSize: fontSize, baseline: baseline, dice: &dice) }
             if hatted { hats += chooseHats(letters, amount: CGFloat(t.letterHatAmount) / 100, fontSize: fontSize, dice: &dice) }
             y += headroom + height + footroom
             start += n
         }
-        let out = LetterLayout(size: CGSize(width: width, height: y), glyphs: glyphs, snow: snow, hats: hats)
+        let out = LetterLayout(size: CGSize(width: width, height: y.rounded(.up)), pad: (fontSize * 0.5).rounded(.up), rows: rows, snow: snow, hats: hats)
         cache.setObject(out, forKey: key)
         return out
     }
@@ -185,71 +187,95 @@ final class LetterLayout {
     }
 }
 
-// MARK: Views
+// MARK: Pictures
 
-private struct FixedPath: Shape {
-    let path: CGPath
-    func path(in rect: CGRect) -> Path { Path(path) }
+extension LetterLayout {
+    var hasExtras: Bool { !snow.isEmpty || !hats.isEmpty }
+
+    /// The text at twice the size, with `pad` on every side
+    func picture(color: CGColor) -> CGImage? {
+        draw { ctx in
+            ctx.setFillColor(color)
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            for (line, origin) in rows {
+                ctx.textPosition = origin
+                CTLineDraw(line, ctx)
+            }
+        }
+    }
+
+    /// Snow and hats
+    func extras(hat: String) -> CGImage? {
+        draw { ctx in
+            if !snow.isEmpty {
+                ctx.saveGState()
+                ctx.setShadow(offset: CGSize(width: 0, height: -1.2), blur: 1.5, color: CGColor(red: 0.2, green: 0.3, blue: 0.5, alpha: 0.4))
+                ctx.setFillColor(CGColor(red: 0.95, green: 0.97, blue: 1, alpha: 1))
+                ctx.addPath(snow); ctx.fillPath()
+                ctx.restoreGState()
+            }
+            for h in hats { HatArt.draw(hat, h, in: ctx) }
+        }
+    }
+
+    /// y grows downwards, the line's origin is at (pad, pad)
+    private func draw(_ body: (CGContext) -> Void) -> CGImage? {
+        let w = Int(((size.width + 2 * pad) * 2).rounded(.up)), h = Int(((size.height + 2 * pad) * 2).rounded(.up))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 2, y: -2); ctx.translateBy(x: pad, y: pad)
+        body(ctx)
+        return ctx.makeImage()
+    }
 }
+
+/// "santa" is drawn, anything else is an emoji
+private enum HatArt {
+    static func draw(_ kind: String, _ h: LetterLayout.Hat, in ctx: CGContext) {
+        let w = h.width * 1.1, t = h.width * 0.95
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: h.center.x, y: h.center.y + h.width * 0.025)
+        ctx.rotate(by: CGFloat(h.angle) * .pi / 180)
+        ctx.translateBy(x: -w / 2, y: -t)
+        guard kind == LyricsTheme.santa else {
+            let font = CTFontCreateWithName("Apple Color Emoji" as CFString, h.width * 0.85, nil)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: kind, attributes: [.font: font]))
+            let lw = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            ctx.translateBy(x: (w - lw) / 2, y: t - CTFontGetDescent(font) * 0.6); ctx.scaleBy(x: 1, y: -1)
+            ctx.textMatrix = .identity
+            ctx.textPosition = .zero
+            CTLineDraw(line, ctx)
+            return
+        }
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * t) }
+        func gradient(_ a: [CGFloat], _ b: [CGFloat], _ from: CGPoint, _ to: CGPoint, _ path: CGPath) {
+            let space = CGColorSpaceCreateDeviceRGB()
+            let g = CGGradient(colorSpace: space, colorComponents: a + [1] + b + [1], locations: [0, 1], count: 2)!
+            ctx.saveGState(); ctx.addPath(path); ctx.clip()
+            ctx.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            ctx.restoreGState()
+        }
+        let cone = CGMutablePath()
+        cone.move(to: p(0.12, 0.80))
+        cone.addCurve(to: p(0.60, 0.10), control1: p(0.16, 0.42), control2: p(0.34, 0.08))
+        cone.addCurve(to: p(0.94, 0.46), control1: p(0.82, 0.10), control2: p(0.95, 0.26))
+        cone.addCurve(to: p(0.74, 0.40), control1: p(0.88, 0.42), control2: p(0.82, 0.38))
+        cone.addCurve(to: p(0.88, 0.80), control1: p(0.82, 0.52), control2: p(0.87, 0.66))
+        cone.closeSubpath()
+        gradient([0.95, 0.20, 0.20], [0.72, 0.05, 0.10], p(0.3, 0.1), p(0.7, 0.85), cone)
+        ctx.setStrokeColor(CGColor(red: 0.5, green: 0, blue: 0.05, alpha: 0.5)); ctx.setLineWidth(max(w * 0.03, 0.5))
+        ctx.move(to: p(0.74, 0.40)); ctx.addQuadCurve(to: p(0.56, 0.30), control: p(0.66, 0.36)); ctx.strokePath()
+        let brim = CGPath(roundedRect: CGRect(x: 0.02 * w, y: 0.74 * t, width: 0.96 * w, height: 0.24 * t), cornerWidth: 0.12 * t, cornerHeight: 0.12 * t, transform: nil)
+        let ball = CGPath(ellipseIn: CGRect(x: 0.80 * w, y: 0.40 * t, width: 0.20 * w, height: 0.22 * t), transform: nil)
+        for f in [brim, ball] { gradient([1, 1, 1], [0.84, 0.89, 0.97], p(0.5, 0.35), p(0.5, 1), f) }
+    }
+}
+
+// MARK: Views
 
 enum SnowColor {
     static let fill = LinearGradient(colors: [.white, Color(red: 0.84, green: 0.91, blue: 1)], startPoint: .top, endPoint: .bottom)
-}
-
-/// One line of the lyrics with the theme's snow and hats
-struct DecoratedLine: View {
-    let layout: LetterLayout
-    let hat: String
-    let color: Color
-    let dim: Double            // 0...1, snow and hats of the lines that are not being sung
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            FixedPath(path: layout.glyphs).fill(color)
-            FixedPath(path: layout.snow).fill(SnowColor.fill)
-                .shadow(color: Color(red: 0.2, green: 0.3, blue: 0.5).opacity(0.35), radius: 0.6, y: 0.6)
-                .opacity(dim)
-            ForEach(Array(layout.hats.enumerated()), id: \.offset) { _, h in
-                HatView(kind: hat, width: h.width)
-                    .rotationEffect(.degrees(h.angle), anchor: .bottom)
-                    .position(x: h.center.x, y: h.center.y - h.width * 0.45)
-                    .opacity(dim)
-            }
-        }
-        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-    }
-}
-
-/// "santa" is drawn, anything else is an emoji. The frame is square-ish with the brim at the bottom.
-struct HatView: View {
-    let kind: String
-    let width: CGFloat
-    var body: some View {
-        if kind == LyricsTheme.santa {
-            Canvas { ctx, size in
-                let w = size.width, h = size.height
-                func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
-                var cone = Path()
-                cone.move(to: p(0.12, 0.80))
-                cone.addCurve(to: p(0.60, 0.10), control1: p(0.16, 0.42), control2: p(0.34, 0.08))
-                cone.addCurve(to: p(0.94, 0.46), control1: p(0.82, 0.10), control2: p(0.95, 0.26))
-                cone.addCurve(to: p(0.74, 0.40), control1: p(0.88, 0.42), control2: p(0.82, 0.38))
-                cone.addCurve(to: p(0.88, 0.80), control1: p(0.82, 0.52), control2: p(0.87, 0.66))
-                cone.closeSubpath()
-                ctx.fill(cone, with: .linearGradient(Gradient(colors: [Color(red: 0.95, green: 0.20, blue: 0.20), Color(red: 0.72, green: 0.05, blue: 0.10)]),
-                                                     startPoint: p(0.3, 0.1), endPoint: p(0.7, 0.85)))
-                var fold = Path()
-                fold.move(to: p(0.74, 0.40)); fold.addQuadCurve(to: p(0.56, 0.30), control: p(0.66, 0.36))
-                ctx.stroke(fold, with: .color(Color(red: 0.5, green: 0, blue: 0.05).opacity(0.5)), lineWidth: max(w * 0.03, 0.5))
-                let fur = GraphicsContext.Shading.linearGradient(Gradient(colors: [.white, Color(red: 0.84, green: 0.89, blue: 0.97)]),
-                                                                 startPoint: p(0.5, 0.35), endPoint: p(0.5, 1))
-                ctx.fill(Path(roundedRect: CGRect(x: 0.02 * w, y: 0.74 * h, width: 0.96 * w, height: 0.24 * h), cornerRadius: 0.12 * h), with: fur)
-                ctx.fill(Path(ellipseIn: CGRect(x: 0.80 * w, y: 0.40 * h, width: 0.24 * w - 0.04 * w, height: 0.22 * h)), with: fur)
-            }
-            .frame(width: width * 1.1, height: width * 0.95)
-        } else {
-            Text(kind).font(.system(size: width * 0.85)).fixedSize().frame(width: width * 1.1, height: width * 0.95, alignment: .bottom)
-        }
-    }
 }
 
 /// Snow piled up along the bottom of the window

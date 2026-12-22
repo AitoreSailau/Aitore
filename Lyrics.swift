@@ -175,6 +175,7 @@ struct LyricsView: View {
     private var theme: LyricsTheme? {
         example ?? themes.theme(title: spotify.title, artist: spotify.artist, album: spotify.album, lines: lyrics.lines)
     }
+    private static let noTheme = LyricsTheme()
     @ViewBuilder private func particles(_ t: LyricsTheme?, _ layer: LyricsTheme.Layer) -> some View {
         if let t = t, t.layer == layer, !t.particles.isEmpty {
             ParticlesView(theme: t, running: spotify.playing || example != nil).allowsHitTesting(false)
@@ -282,57 +283,20 @@ struct LyricsView: View {
     }
 
     private func lines(_ theme: LyricsTheme?) -> some View {
-        let textColor = theme.flatMap { LyricsTheme.color($0.textColor) }
-        let glowColor = theme.flatMap { LyricsTheme.color($0.glowColor) } ?? spotify.accent
-        let design = theme?.face.design ?? .rounded
-        let rainbow = prefs.rainbow && textColor == nil && spotify.palette.count >= 4 ? spotify.palette.map { Color($0) } : []
-        return GeometryReader { geo in ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: prefs.fontSize * 0.55) {
-                    Color.clear.frame(height: 20)
-                    ForEach(lyrics.lines) { line in
-                        let isCurrent = line.id == lyrics.current
-                        let past = lyrics.synced && line.id < lyrics.current
-                        // Without timing there is no current line: the whole text glows softly
-                        let glow = isCurrent ? prefs.glow : lyrics.synced ? 0 : prefs.glow * 0.5
-                        let shade = lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85
-                        let own = rainbow.isEmpty ? nil : rainbow[line.id % rainbow.count]
-                        let color = own.map { isCurrent ? $0 : $0.opacity(min(shade + 0.15, 1)) } ?? (isCurrent ? (textColor ?? (prefs.accentLine ? spotify.accent : .white)) : (textColor ?? .white).opacity(shade))
-                        Group {
-                            if let t = theme, t.dressesLetters, !line.text.isEmpty,
-                               let l = LetterLayout.make(line.text, theme: t, fontSize: prefs.fontSize, width: geo.size.width - 40, centered: prefs.centered) {
-                                DecoratedLine(layout: l, hat: t.letterHat, color: color, dim: isCurrent ? 1 : min(shade + 0.25, 1))
-                                    .contentShape(Rectangle())
-                            } else {
-                                Text(line.text.isEmpty ? "♪" : line.text)
-                                    .font(.system(size: prefs.fontSize, weight: .bold, design: design))
-                                    .foregroundColor(color)
-                            }
-                        }
-                            .shadow(color: (own ?? glowColor).opacity(min(1, 1.6 * glow)), radius: 20 * glow)
-                            .shadow(color: (own ?? glowColor).opacity(glow), radius: 44 * glow)
-                            // Keeps the text readable over a light desktop when the background fades
-                            .shadow(color: .black.opacity(0.75 * (1 - prefs.opacity)), radius: 2)
-                            .scaleEffect(isCurrent ? 1.04 : 1, anchor: prefs.centered ? .center : .leading)
-                            .multilineTextAlignment(prefs.centered ? .center : .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: prefs.centered ? .center : .leading)
-                            .id(line.id)
-                            .onTapGesture { if lyrics.synced { spotify.seek(line.time) } }
-                    }
-                    Color.clear.frame(height: 80)
-                }
-                .padding(.horizontal, 20)
-                .animation(.spring(response: 0.45, dampingFraction: 0.8), value: lyrics.current)
+        let color = { (hex: String?) in hex.flatMap(LyricsTheme.color).map { Palette.rgb(NSColor($0)) } }
+        let white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
+        let textColor = color(theme?.textColor)
+        let rainbow = prefs.rainbow && textColor == nil && spotify.palette.count >= 4
+        let clear = 0.3 * (1 - prefs.opacity) + (rainbow ? 0.15 : 0)       // brighter without a background
+        return LinesView(lines: lyrics.lines, current: lyrics.current, style: LineStyle(
+            theme: theme ?? Self.noTheme, fontSize: prefs.fontSize, centered: prefs.centered, synced: lyrics.synced,
+            colors: rainbow ? spotify.palette : [textColor ?? white],
+            current: rainbow || textColor != nil || !prefs.accentLine ? nil : spotify.palette.first,
+            past: 0.3 + clear, next: 0.5 + clear,
+            glow: prefs.glow, glowColor: rainbow ? nil : color(theme?.glowColor) ?? spotify.palette.first,
+            edge: 1 - prefs.opacity)) { line in
+                if lyrics.synced { spotify.seek(line.time) }
             }
-            .onChange(of: lyrics.current) { idx in
-                guard idx >= 0 else { return }
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.9)) { proxy.scrollTo(idx, anchor: .center) }
-            }
-            .onAppear {
-                if lyrics.current >= 0 { proxy.scrollTo(lyrics.current, anchor: .center) }
-            }
-        } }
     }
 }
 
