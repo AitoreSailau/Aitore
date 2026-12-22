@@ -259,6 +259,14 @@ final class Spotify: ObservableObject {
         Spotify.app?.activate()
     }
 
+    /// Plays a track, album, playlist or artist by its Spotify URI
+    func play(uri: String) {
+        // Only well-formed URIs reach the script
+        guard uri.range(of: "^spotify:(track|album|playlist|artist):[A-Za-z0-9]+$", options: .regularExpression) != nil else { return }
+        forward = true
+        command("play track \"\(uri)\"")
+    }
+
     func next() { forward = true; command("next track") }
     func previous() { forward = false; command("previous track") }
 
@@ -525,6 +533,7 @@ final class Spectrum {
 final class IslandModel: ObservableObject {
     let spotify = Spotify()
     lazy var lyricsWindow = LyricsWindow(spotify: spotify)
+    lazy var voice = VoiceAssistant(spotify: spotify)
     @Published var expanded = false
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
     private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
@@ -788,6 +797,32 @@ struct IconButton: View {
     }
 }
 
+/// What the voice assistant hears, then what it did
+struct VoiceRow: View {
+    @ObservedObject var voice: VoiceAssistant
+    let color: Color
+    @State private var pulse = false
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: voice.listening ? "waveform" : "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(color)
+                .scaleEffect(voice.listening && pulse ? 1.15 : 1)
+                .animation(voice.listening ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default, value: pulse)
+                .onAppear { pulse = true }
+            Text(voice.listening ? (voice.transcript.isEmpty ? "Слушаю…" : voice.transcript) : voice.status)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 27)
+        .padding(.horizontal, 10)
+        .background(Capsule().fill(color.opacity(0.15)))
+    }
+}
+
 /// "TT" button that opens the lyrics window
 struct LyricsButton: View {
     let color: Color
@@ -853,6 +888,7 @@ struct ProgressBar: View {
 struct IslandView: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var spotify: Spotify
+    @ObservedObject var voice: VoiceAssistant
     let notchWidth: CGFloat
     let notchHeight: CGFloat
     let canvas: CGSize
@@ -940,13 +976,20 @@ struct IslandView: View {
                 Bars(hub: model.hub, color: spotify.accent, count: 6, width: 3.5, height: 26)
                     .frame(width: Bars.size(count: 6, width: 3.5, height: 0).width, height: 26)
             }
-            ProgressBar(spotify: spotify)
+            if voice.listening || !voice.status.isEmpty {
+                VoiceRow(voice: voice, color: spotify.accent)
+            } else {
+                ProgressBar(spotify: spotify)
+            }
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {
                 HStack(spacing: 2) {
                     IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
                                tint: spotify.likedPressed ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.like() }
                     LyricsButton(color: spotify.accent) { model.lyricsWindow.toggle() }
+                    IconButton(symbol: voice.listening ? "mic.fill" : "mic", size: 13,
+                               tint: voice.listening ? spotify.accent : spotify.accent.opacity(0.4)) { voice.toggle() }
+                        .help("Голосовая команда: «включи альбом …»")
                     Spacer()
                     IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleShuffle() }
                     IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : spotify.accent.opacity(0.4)) { spotify.toggleRepeat() }
@@ -1042,7 +1085,7 @@ final class IslandController {
             notchWidth = 180
             notchHeight = NSStatusBar.system.thickness
         }
-        p.contentView = IslandHostingView(rootView: IslandView(model: model, spotify: model.spotify,
+        p.contentView = IslandHostingView(rootView: IslandView(model: model, spotify: model.spotify, voice: model.voice,
                                                                notchWidth: notchWidth, notchHeight: notchHeight,
                                                                canvas: canvas))
         p.setFrame(NSRect(x: screenFrame.midX - canvas.width / 2, y: screenFrame.maxY - canvas.height,
@@ -1076,6 +1119,8 @@ final class IslandController {
     private func mouseMoved() {
         let pt = NSEvent.mouseLocation
         let inside = visibleRect().insetBy(dx: model.expanded ? -8 : 0, dy: model.expanded ? -8 : 0).contains(pt)
+        // Stay open while a voice command is heard or answered
+        if !inside && model.expanded && (model.voice.listening || !model.voice.status.isEmpty) { return }
         if inside != model.expanded {
             if inside { model.spotify.refresh() }    // repeat/shuffle may have changed in Spotify itself
             model.expanded = inside

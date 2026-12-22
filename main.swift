@@ -655,9 +655,52 @@ final class SettingsWindow {
             ])
         ])
 
+        // Tab 6: voice assistant (Spotify Web API login)
+        let api = SpotifyAPI.shared
+        let vh = NSTextField(labelWithString: "Голосовой помощник")
+        vh.font = NSFont.boldSystemFont(ofSize: 14)
+        let idField = NSTextField(string: api.clientID)
+        idField.placeholderString = "Client ID из Spotify Developer"
+        idField.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        idField.cell?.sendsActionOnEndEditing = true
+        bind(idField) { api.clientID = idField.stringValue }
+        let redirect = NSTextField(string: SpotifyAPI.redirectURI)
+        redirect.isEditable = false
+        redirect.isSelectable = true
+        redirect.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        let status = NSTextField(labelWithString: "")
+        let loginBtn = NSButton(title: "", target: nil, action: nil)
+        let refresh = {
+            if api.isLoggedIn {
+                status.stringValue = "Spotify: вход выполнен ✓"
+                loginBtn.title = "Выйти"
+            } else {
+                status.stringValue = "Spotify: не подключён" + (api.lastError.map { " (\($0))" } ?? "")
+                loginBtn.title = "Войти в Spotify…"
+            }
+        }
+        bind(loginBtn) {
+            api.clientID = idField.stringValue
+            if api.isLoggedIn { api.logout() } else { api.login() }
+        }
+        api.onChange = { DispatchQueue.main.async { refresh() } }
+        refresh()
+        let voicePage = page([
+            vstack([
+                vh,
+                note("Кнопка с микрофоном в островке. Скажите: «включи альбом Master of Puppets»,\n«поставь плейлист для учёбы», «включи артиста Metric», «пауза», «дальше»."),
+                note("Речь распознаёт macOS. Spotify нужен только для поиска — один раз:"),
+                note("1. Откройте developer.spotify.com → Dashboard → Create app.\n2. В Redirect URIs добавьте адрес ниже, отметьте Web API, сохраните.\n3. Скопируйте Client ID сюда и нажмите «Войти в Spotify»."),
+                labelRow("Redirect URI", redirect),
+                labelRow("Client ID", idField),
+                loginBtn,
+                status,
+            ])
+        ])
+
         let tabView = NSTabView()
         let pages: [(String, (view: NSView, size: NSSize))] = [
-            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music)
+            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music), ("Голос", voicePage)
         ]
         for (title, p) in pages {
             let item = NSTabViewItem(identifier: title)
