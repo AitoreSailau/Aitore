@@ -455,7 +455,7 @@ final class Spectrum {
             }
         }
         let now = CACurrentMediaTime()
-        guard now - lastFFT >= 1.0 / 30 else { return }
+        guard now - lastFFT >= 1.0 / 24 else { return }
         lastFFT = now
         analyse()
     }
@@ -520,7 +520,10 @@ final class Spectrum {
 final class IslandModel: ObservableObject {
     let spotify = Spotify()
     @Published var expanded = false
-    @Published var levels = [Float](repeating: 0, count: Spectrum.bands)
+    /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
+    private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
+    let hub = LevelsHub()
+    private func send(_ l: [Float]) { levels = l; hub.send(l) }
     /// The bars move with the real audio (false: no access to audio, a gentle stand-in animation)
     @Published var realSpectrum = false
 
@@ -542,7 +545,7 @@ final class IslandModel: ObservableObject {
         if Date().timeIntervalSince(lastNonSilent) > 4, Date().timeIntervalSince(startedAt) > 4 {
             realSpectrum = false
         }
-        if realSpectrum { levels = l }
+        if realSpectrum { send(l) }
     }
 
     /// Starts or stops the audio work so that it runs only while the island shows a playing track:
@@ -570,21 +573,17 @@ final class IslandModel: ObservableObject {
             retryTimer?.invalidate(); retryTimer = nil
             if spectrum.running { spectrum.stop() }
             fakeTimer?.invalidate(); fakeTimer = nil
-            withAnimation(.easeOut(duration: 0.3)) {
-                levels = [Float](repeating: 0, count: Spectrum.bands)
-            }
+            send([Float](repeating: 0, count: Spectrum.bands))
         }
     }
 
     private func fakeStep() {
         guard !realSpectrum else { return }
-        withAnimation(.easeInOut(duration: 1.0 / 12)) {
-            levels = levels.enumerated().map { i, v in
-                let target = Float.random(in: 0.15...0.85) * (1 - Float(i) / Float(Spectrum.bands) * 0.5)
-                let k = 0.6 - 0.45 * Float(eqSmoothness) / 100
-                return v + (target - v) * k
-            }
-        }
+        send(levels.enumerated().map { i, v in
+            let target = Float.random(in: 0.15...0.85) * (1 - Float(i) / Float(Spectrum.bands) * 0.5)
+            let k = 0.6 - 0.45 * Float(eqSmoothness) / 100
+            return v + (target - v) * k
+        })
     }
 }
 
@@ -611,27 +610,136 @@ struct IslandShape: Shape {
     }
 }
 
-struct Bars: View {
-    let levels: [Float]
-    var color: Color = Color(red: 0.11, green: 0.73, blue: 0.33)
+/// Fans the analyser frames out to every bar view on screen
+final class LevelsHub {
+    private var views = NSHashTable<BarsNSView>.weakObjects()
+    private(set) var last = [Float](repeating: 0, count: Spectrum.bands)
+    func add(_ v: BarsNSView) { views.add(v); v.apply(last, animated: false) }
+    func send(_ l: [Float]) {
+        last = l
+        for v in views.allObjects where v.window != nil { v.apply(l, animated: true) }
+    }
+}
+
+/// iPhone-style bars: solid colour, growing from the middle up and down, neighbours blended so the
+/// row moves as one wave. Plain CALayers: Core Animation interpolates between analyser frames in
+/// the render server, so the app itself only sets a target height 24 times a second.
+final class BarsNSView: NSView {
+    private var bars: [CALayer] = []
+    var count = 5 { didSet { if count != oldValue { rebuild() } } }
+    var barWidth: CGFloat = 3 { didSet { layoutBars() } }
+    var color: CGColor = NSColor.systemGreen.cgColor {
+        didSet { bars.forEach { $0.backgroundColor = color } }
+    }
+    private var heights: [Float] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        rebuild()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private func rebuild() {
+        bars.forEach { $0.removeFromSuperlayer() }
+        bars = (0..<count).map { _ in
+            let l = CALayer()
+            l.backgroundColor = color
+            layer?.addSublayer(l)
+            return l
+        }
+        heights = [Float](repeating: 0, count: count)
+        layoutBars()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutBars()
+    }
+
+    private func layoutBars(animated: Bool = false) {
+        guard !bars.isEmpty else { return }
+        let gap = barWidth * 0.7
+        let total = CGFloat(count) * barWidth + CGFloat(count - 1) * gap
+        let x0 = (bounds.width - total) / 2
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.14)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        for (i, l) in bars.enumerated() {
+            let h = max(barWidth, bounds.height * CGFloat(i < heights.count ? heights[i] : 0))
+            l.cornerRadius = barWidth / 2
+            l.bounds = CGRect(x: 0, y: 0, width: barWidth, height: h)
+            l.position = CGPoint(x: x0 + CGFloat(i) * (barWidth + gap) + barWidth / 2, y: bounds.midY)
+        }
+        CATransaction.commit()
+    }
+
+    func apply(_ levels: [Float], animated: Bool) {
+        heights = BarsNSView.shape(levels, count: count)
+        layoutBars(animated: animated)
+    }
+
+    static func shape(_ levels: [Float], count: Int) -> [Float] {
+        guard !levels.isEmpty, count > 0 else { return [Float](repeating: 0, count: max(count, 0)) }
+        // Sample the bands from bass to upper mids (the top bands barely move in most music)
+        let span = Float(max(levels.count - 3, 1))
+        var v = (0..<count).map { i -> Float in
+            let x = count == 1 ? 0 : Float(i) / Float(count - 1) * span
+            let a = Int(x), b = min(a + 1, levels.count - 1), t = x - Float(a)
+            return levels[a] * (1 - t) + levels[b] * t
+        }
+        // Blend each bar with its neighbours: a wave instead of independent sticks
+        if count > 2 {
+            let src = v
+            for i in 0..<count {
+                let l = src[max(i - 1, 0)], r = src[min(i + 1, count - 1)]
+                v[i] = 0.25 * l + 0.5 * src[i] + 0.25 * r
+            }
+        }
+        // Middle bars a little taller; quiet music shrinks the bars to dots
+        return v.enumerated().map { i, x in
+            let mid = count > 1 ? 1 - abs(Float(i) / Float(count - 1) * 2 - 1) : 1
+            return min(x * (0.8 + 0.35 * mid), 1)
+        }
+    }
+}
+
+struct Bars: NSViewRepresentable {
+    let hub: LevelsHub
+    var color: Color
     let count: Int
     let width: CGFloat
     let height: CGFloat
-    var body: some View {
-        HStack(alignment: .center, spacing: width * 0.6) {
-            ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(LinearGradient(colors: [color, color.opacity(0.65)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: width, height: max(width, height * CGFloat(level(i))))
-            }
-        }
-        .frame(height: height)
+
+    func makeNSView(context: Context) -> BarsNSView {
+        let v = BarsNSView(frame: .zero)
+        v.count = count
+        v.barWidth = width
+        v.color = NSColor(color).cgColor
+        hub.add(v)
+        return v
     }
-    /// Groups the analyser bands into `count` bars
-    private func level(_ i: Int) -> Float {
-        let per = max(levels.count / count, 1)
-        let slice = levels[min(i * per, levels.count - 1)..<min((i + 1) * per, levels.count)]
-        return slice.max() ?? 0
+
+    func updateNSView(_ v: BarsNSView, context: Context) {
+        v.count = count
+        v.barWidth = width
+        let c = NSColor(color).cgColor
+        if v.color != c {
+            CATransaction.begin(); CATransaction.setAnimationDuration(0.4)
+            v.color = c
+            CATransaction.commit()
+        }
+    }
+
+    /// Fixed size of the row (use with .frame)
+    static func size(count: Int, width: CGFloat, height: CGFloat) -> CGSize {
+        CGSize(width: CGFloat(count) * width + CGFloat(count - 1) * width * 0.7, height: height)
     }
 }
 
@@ -767,7 +875,8 @@ struct IslandView: View {
                     .transition(change)
             }
             Spacer()
-            Bars(levels: model.levels, color: spotify.accent, count: 4, width: 3, height: notchHeight - 16)
+            Bars(hub: model.hub, color: spotify.accent, count: 5, width: 2.5, height: notchHeight - 14)
+                .frame(width: Bars.size(count: 5, width: 2.5, height: 0).width, height: notchHeight - 14)
                 .padding(.trailing, 2)
         }
         .padding(.horizontal, 10)
@@ -801,7 +910,8 @@ struct IslandView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
-                Bars(levels: model.levels, color: spotify.accent, count: 6, width: 3.5, height: 26)
+                Bars(hub: model.hub, color: spotify.accent, count: 6, width: 3.5, height: 26)
+                    .frame(width: Bars.size(count: 6, width: 3.5, height: 0).width, height: 26)
             }
             ProgressBar(spotify: spotify)
             // The transport sits exactly in the middle, whatever is on the sides
