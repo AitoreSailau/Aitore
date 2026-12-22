@@ -372,7 +372,8 @@ final class Spotify: ObservableObject {
     @discardableResult
     private func run(_ source: String) -> String? {
         guard Spotify.app != nil else { return nil }
-        let script = scripts[source] ?? NSAppleScript(source: source)
+        // Without a limit a Spotify that hangs would hang this app for two minutes
+        let script = scripts[source] ?? NSAppleScript(source: "with timeout of 3 seconds\n\(source)\nend timeout")
         scripts[source] = script
         var err: NSDictionary?
         let r = script?.executeAndReturnError(&err)
@@ -475,9 +476,16 @@ final class Spectrum {
     static let bands = 12
     /// Called on the main thread, at most 30 times a second, with `bands` values in 0...1
     var onLevels: (([Float]) -> Void)?
+    /// Started, or being started (main thread)
     private(set) var running = false
+    /// The tap could not be made, for example because Spotify has no audio output yet (main thread)
+    var onFail: (() -> Void)?
 
     private let queue = DispatchQueue(label: "sabina.spectrum", qos: .userInitiated)
+    /// Every call that opens or closes the tap waits for the system's audio service, which itself may be
+    /// waiting for the user's permission. On the main thread that froze the whole app.
+    private let control = DispatchQueue(label: "sabina.spectrum.control", qos: .userInitiated)
+    private var generation = 0
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
@@ -528,10 +536,31 @@ final class Spectrum {
         return ids.filter { (audioString($0, kAudioProcessPropertyBundleID) ?? "").hasPrefix(Spotify.bundleID) }
     }
 
-    /// Returns false when Spotify has no audio process yet or the tap could not be made
-    @discardableResult
-    func start() -> Bool {
-        guard !running else { return true }
+    func start() {
+        guard !running else { return }
+        running = true
+        generation += 1
+        let mine = generation
+        control.async { [weak self] in
+            guard let self = self else { return }
+            let ok = self.open()
+            DispatchQueue.main.async {
+                guard !ok, self.running, self.generation == mine else { return }
+                self.running = false
+                self.onFail?()
+            }
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        generation += 1
+        control.async { [weak self] in self?.close() }
+    }
+
+    /// False when Spotify has no audio process yet or the tap could not be made (on `control`)
+    private func open() -> Bool {
         guard #available(macOS 14.2, *) else { return false }
         let procs = spotifyProcesses()
         guard !procs.isEmpty else { return false }
@@ -546,7 +575,7 @@ final class Spectrum {
 
         guard let outDev = audioProp(AudioObjectID(kAudioObjectSystemObject),
                                      kAudioHardwarePropertyDefaultSystemOutputDevice, AudioObjectID(0)),
-              let outUID = audioString(outDev, kAudioDevicePropertyDeviceUID) else { stop(); return false }
+              let outUID = audioString(outDev, kAudioDevicePropertyDeviceUID) else { close(); return false }
         if let fmt = audioProp(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()), fmt.mSampleRate > 0 {
             sampleRate = Float(fmt.mSampleRate)
         }
@@ -563,21 +592,20 @@ final class Spectrum {
                                                kAudioSubTapUIDKey: desc.uuid.uuidString]],
         ]
         var aggDev = AudioObjectID(kAudioObjectUnknown)
-        guard AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggDev) == noErr else { stop(); return false }
+        guard AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggDev) == noErr else { close(); return false }
         aggID = aggDev
 
         var proc: AudioDeviceIOProcID?
         let st = AudioDeviceCreateIOProcIDWithBlock(&proc, aggDev, queue) { [weak self] _, input, _, _, _ in
             self?.process(input)
         }
-        guard st == noErr, let p = proc else { stop(); return false }
+        guard st == noErr, let p = proc else { close(); return false }
         procID = p
-        guard AudioDeviceStart(aggDev, p) == noErr else { stop(); return false }
-        running = true
+        guard AudioDeviceStart(aggDev, p) == noErr else { close(); return false }
         return true
     }
 
-    func stop() {
+    private func close() {
         if aggID != kAudioObjectUnknown {
             if let p = procID {
                 AudioDeviceStop(aggID, p)
@@ -591,7 +619,6 @@ final class Spectrum {
         procID = nil
         aggID = AudioObjectID(kAudioObjectUnknown)
         tapID = AudioObjectID(kAudioObjectUnknown)
-        running = false
         queue.async { [weak self] in
             guard let self = self else { return }
             for i in 0..<self.levels.count { self.levels[i] = 0 }
@@ -676,7 +703,7 @@ final class Spectrum {
     }
 
     deinit {
-        stop()
+        close()
         if let f = fft { vDSP_destroy_fftsetup(f) }
     }
 }
@@ -704,6 +731,11 @@ final class IslandModel: ObservableObject {
 
     init() {
         spectrum.onLevels = { [weak self] l in self?.receive(l) }
+        // Spotify opens its audio output a moment after it starts playing
+        spectrum.onFail = { [weak self] in
+            self?.retryTimer?.invalidate()
+            self?.retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.update() }
+        }
     }
 
     private func receive(_ l: [Float]) {
@@ -731,11 +763,7 @@ final class IslandModel: ObservableObject {
                 realSpectrum = false
             } else if !spectrum.running {
                 startedAt = Date(); lastNonSilent = .distantPast
-                if !spectrum.start() {
-                    // Spotify opens its audio output a moment after it starts playing
-                    retryTimer?.invalidate()
-                    retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.update() }
-                }
+                spectrum.start()
             }
             if fakeTimer == nil {
                 fakeTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in self?.fakeStep() }
