@@ -178,8 +178,8 @@ struct IslandExample: View {
             .frame(width: Self.size.width, height: Self.size.height)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             Picker("", selection: $state.expanded) {
-                Text("Свёрнутый").tag(false)
-                Text("Раскрытый").tag(true)
+                Text(tr("Свёрнутый")).tag(false)
+                Text(tr("Раскрытый")).tag(true)
             }
             .pickerStyle(.segmented)
             .labelsHidden()

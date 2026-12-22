@@ -21,9 +21,9 @@ enum EqMode: Int, CaseIterable {
     case audio, animation, off
     var title: String {
         switch self {
-        case .audio: return "По звуку (захват звука, ~1–2 % CPU)"
-        case .animation: return "Анимация (экономно, без захвата звука)"
-        case .off: return "Выключен"
+        case .audio: return tr("По звуку (захват звука, ~1–2 % CPU)")
+        case .animation: return tr("Анимация (экономно, без захвата звука)")
+        case .off: return tr("Выключен")
         }
     }
 }
@@ -44,15 +44,15 @@ enum IslandButton: String, CaseIterable {
     case like, lyrics, voice, shuffle, loop
     enum Side: Int, CaseIterable {
         case left, right, hidden
-        var title: String { ["Слева", "Справа", "Скрыта"][rawValue] }
+        var title: String { [tr("Слева"), tr("Справа"), tr("Скрыта")][rawValue] }
     }
     var title: String {
         switch self {
-        case .like: return "Лайк"
-        case .lyrics: return "Текст песни (TT)"
-        case .voice: return "Микрофон"
-        case .shuffle: return "Перемешать"
-        case .loop: return "Повтор"
+        case .like: return tr("Лайк")
+        case .lyrics: return tr("Текст песни (TT)")
+        case .voice: return tr("Микрофон")
+        case .shuffle: return tr("Перемешать")
+        case .loop: return tr("Повтор")
         }
     }
     var defaultSide: Side { self == .shuffle || self == .loop ? .right : .left }
@@ -698,7 +698,7 @@ struct VoiceRow: View {
                 .scaleEffect(voice.listening && pulse ? 1.15 : 1)
                 .animation(voice.listening ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default, value: pulse)
                 .onAppear { pulse = true }
-            Text(voice.listening ? (voice.transcript.isEmpty ? "Слушаю…" : voice.transcript) : voice.status)
+            Text(voice.listening ? (voice.transcript.isEmpty ? tr("Слушаю…") : voice.transcript) : voice.status)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white)
                 .lineLimit(1)
@@ -736,7 +736,7 @@ struct LyricsButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help("Текст песни")
+        .help(tr("Текст песни"))
     }
 }
 
@@ -793,8 +793,8 @@ struct IslandView: View {
     var example: Bool?
 
     private var isExpanded: Bool { example ?? model.expanded }
-    private var title: String { example != nil && spotify.title.isEmpty ? "Название песни" : spotify.title }
-    private var artist: String { example != nil && spotify.artist.isEmpty ? "Исполнитель" : spotify.artist }
+    private var title: String { example != nil && spotify.title.isEmpty ? tr("Название песни") : spotify.title }
+    private var artist: String { example != nil && spotify.artist.isEmpty ? tr("Исполнитель") : spotify.artist }
 
     private var collapsedSize: CGSize { prefs.collapsedSize(notch: notch) }
     private var size: CGSize { isExpanded ? prefs.expandedSize(notch: notch) : collapsedSize }
@@ -865,7 +865,7 @@ struct IslandView: View {
         case .voice:
             IconButton(symbol: voice.listening ? "mic.fill" : "mic", size: 13,
                        tint: voice.listening ? on : off, scale: s, flow: f, phase: phase, dim: voice.listening ? 1 : 0.4) { voice.toggle() }
-                .help("Голосовая команда: «включи альбом …»")
+                .help(tr("Голосовая команда: «включи альбом …»"))
         case .shuffle:
             IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? on : off, scale: s, flow: f, phase: phase, dim: spotify.shuffling ? 1 : 0.4) { spotify.toggleShuffle() }
         case .loop:
@@ -888,7 +888,7 @@ struct IslandView: View {
                 .frame(width: art, height: art)
                 .contentShape(Rectangle())
                 .onTapGesture { spotify.reveal() }
-                .help("Открыть в \(spotify.source.name)")
+                .help(tr("Открыть в %@", "\(spotify.source.name)"))
                 ZStack(alignment: .leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.system(size: 14 * text, weight: .semibold)).foregroundColor(.white).lineLimit(1)
@@ -898,7 +898,7 @@ struct IslandView: View {
                     .transition(textChange)
                     .contentShape(Rectangle())
                     .onTapGesture { spotify.reveal() }
-                    .help("Открыть в \(spotify.source.name)")
+                    .help(tr("Открыть в %@", "\(spotify.source.name)"))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()

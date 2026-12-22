@@ -133,7 +133,7 @@ final class Lyrics: ObservableObject {
     /// Fixed lines for the example in the settings
     static func sample() -> Lyrics {
         let l = Lyrics()
-        l.lines = ["Так выглядят прошлые строки", "Эту строку сейчас поют", "Эта будет следующей", "И ещё одна за ней"]
+        l.lines = [tr("Так выглядят прошлые строки"), tr("Эту строку сейчас поют"), tr("Эта будет следующей"), tr("И ещё одна за ней")]
             .enumerated().map { Line(id: $0, time: Double($0), text: $1) }
         l.synced = true
         l.current = 1
@@ -249,7 +249,7 @@ struct LyricsView: View {
                     prefs.fontSize = min(48, prefs.fontSize + 2)
                 }
                 IconButton(symbol: "xmark", size: 11, tint: spotify.accent, action: close)
-                    .help("Закрыть")
+                    .help(tr("Закрыть"))
             }
             .padding(.leading, 8)
             .background(Capsule().fill(Color.black.opacity(0.55)))
@@ -267,13 +267,13 @@ struct LyricsView: View {
         case .ready:
             lines(theme)
         case .loading:
-            message("Ищу текст…")
+            message(tr("Ищу текст…"))
         case .notFound:
-            message("Текст этой песни не найден")
+            message(tr("Текст этой песни не найден"))
         case .failed:
-            message("Нет связи с LRCLIB")
+            message(tr("Нет связи с LRCLIB"))
         case .idle:
-            message("Ничего не играет")
+            message(tr("Ничего не играет"))
         }
     }
 

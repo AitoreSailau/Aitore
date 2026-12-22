@@ -7,15 +7,17 @@
   <key>CFBundleIdentifier</key><string>com.local.keyhaptics</string>
   <key>CFBundleExecutable</key><string>Aitore</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ru</string></array>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>2.0</string>
+  <key>CFBundleShortVersionString</key><string>2.1</string>
   <key>CFBundleVersion</key><string>4</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSUIElement</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Aitore слушает голосовую команду, только пока вы нажали кнопку микрофона в островке.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>Aitore распознаёт голосовые команды для Spotify: «включи альбом …», «пауза», «дальше».</string>
-  <key>NSAppleEventsUsageDescription</key><string>Aitore показывает трек из Spotify или Apple Music и управляет воспроизведением в музыкальном островке.</string>
-  <key>NSAudioCaptureUsageDescription</key><string>Aitore слушает звук музыкального плеера, чтобы эквалайзер в островке двигался в такт музыке.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Aitore listens to a voice command only while you use the microphone button in the island.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Aitore recognizes voice commands for your music, such as “play the album …”, “pause”, “next”.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Aitore shows the track from Spotify or Apple Music and controls the playback from the island.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Aitore listens to the music player so that the equalizer moves with the music.</string>
 </dict>
 </plist>

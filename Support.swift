@@ -64,7 +64,7 @@ struct QRCode: View {
             .frame(width: side, height: side)
         }
         .aspectRatio(1, contentMode: .fit)
-        .accessibilityElement().accessibilityLabel(Text("QR-код: " + text))
+        .accessibilityElement().accessibilityLabel(Text(tr("QR-код: ") + text))
     }
 }
 
@@ -87,7 +87,7 @@ struct SupportPage: View {
                     .frame(height: 42, alignment: .top)
                 HStack(spacing: 8) {
                     button(open) { if let u = URL(string: link) { NSWorkspace.shared.open(u) } }
-                    button(copied ? "Скопировано ✓" : "Скопировать") {
+                    button(copied ? tr("Скопировано ✓") : tr("Скопировать")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(copy, forType: .string)
                         copied = true
@@ -118,13 +118,13 @@ struct SupportPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Aitore бесплатный, и все функции открыты сразу. Если он вам нравится, можно поддержать его развитие. Спасибо!")
+            Text(tr("Aitore бесплатный, и все функции открыты сразу. Если он вам нравится, можно поддержать его развитие. Спасибо!"))
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 16) {
-                Card(title: "Boosty", subtitle: "Банковской картой.\nСумма любая.", link: Donation.boosty, copy: Donation.boosty, open: "Открыть", symbol: "heart.fill",
+                Card(title: "Boosty", subtitle: tr("Банковской картой.\nСумма любая."), link: Donation.boosty, copy: Donation.boosty, open: tr("Открыть"), symbol: "heart.fill",
                      ground: [rgb(0xFF8A4C), rgb(0xE0462F)], ink: [rgb(0xC93A1E), rgb(0x7A1D12)])
-                Card(title: "Telegram Wallet", subtitle: "TON или USDT, только в сети TON.\nПеревод из другой сети потеряется.", link: Donation.tonLink, copy: Donation.ton,
-                     open: "Открыть", symbol: "paperplane.fill", ground: [rgb(0x37AEE2), rgb(0x1C6FC4)], ink: [rgb(0x155FA8), rgb(0x0B2E5C)])
+                Card(title: "Telegram Wallet", subtitle: tr("TON или USDT, только в сети TON.\nПеревод из другой сети потеряется."), link: Donation.tonLink, copy: Donation.ton,
+                     open: tr("Открыть"), symbol: "paperplane.fill", ground: [rgb(0x37AEE2), rgb(0x1C6FC4)], ink: [rgb(0x155FA8), rgb(0x0B2E5C)])
             }
         }
         .frame(width: 540, alignment: .leading)

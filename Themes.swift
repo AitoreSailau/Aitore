@@ -10,11 +10,11 @@ import SwiftUI
 struct LyricsTheme: Codable, Identifiable, Equatable {
     enum Motion: String, Codable, CaseIterable {
         case down, up, drift
-        var title: String { ["Падают", "Поднимаются", "Парят"][Self.allCases.firstIndex(of: self)!] }
+        var title: String { [tr("Падают"), tr("Поднимаются"), tr("Парят")][Self.allCases.firstIndex(of: self)!] }
     }
     enum Layer: String, Codable, CaseIterable {
         case above, below
-        var title: String { self == .above ? "Над текстом" : "Под текстом" }
+        var title: String { self == .above ? tr("Над текстом") : tr("Под текстом") }
     }
     enum Corner: String, Codable, CaseIterable {
         case topLeft, topRight, bottomLeft, bottomRight
@@ -41,7 +41,7 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     /// Snow lying on the letters, along the foot of the line, or both
     enum TextSnow: String, Codable, CaseIterable {
         case none, top, under, both
-        var title: String { ["Нет", "На буквах", "Под строкой", "И там и там"][Self.allCases.firstIndex(of: self)!] }
+        var title: String { [tr("Нет"), tr("На буквах"), tr("Под строкой"), tr("И там и там")][Self.allCases.firstIndex(of: self)!] }
     }
     struct Decoration: Codable, Equatable {
         var emoji: String
@@ -50,7 +50,7 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     }
 
     var id = UUID().uuidString
-    var name = "Новая тема"
+    var name = tr("Новая тема")
     var enabled = true
     /// Songs: any of these words in the title, the album or the artist, or often enough in the lyrics
     var keywords: [String] = []
@@ -70,6 +70,8 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     var letterHat = ""
     var letterHatAmount = 35.0  // 0...100
     static let santa = "santa"
+    /// The built-in theme follows the language of the app until it is renamed
+    var displayName: String { id == Self.newYearID && name == "Новый год" ? tr("Новый год") : name }
     var dressesLetters: Bool { (textSnow != .none && textSnowAmount > 0) || (!letterHat.isEmpty && letterHatAmount > 0) }
     /// "#RRGGBB", empty: the usual colour
     var textColor = ""
@@ -469,29 +471,29 @@ final class ThemeEditor: ObservableObject {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
         guard ClaudeBrain.shared.isOn else {
-            message = "Нужен API-ключ: раздел «Голос» → «Умный помощник»."
+            message = tr("Нужен API-ключ: раздел «Голос» → «Умный помощник».")
             return
         }
         busy = true
-        message = theme == nil ? "Придумываю тему…" : "Меняю тему…"
+        message = theme == nil ? tr("Придумываю тему…") : tr("Меняю тему…")
         let user = (theme.map { "Current theme:\n\($0.json)\n\n" } ?? "") + "User: " + text
         ClaudeBrain.shared.ask(system: LyricsTheme.system, user: user, schema: LyricsTheme.schema, maxTokens: 6000, timeout: 60) { [weak self] out, error in
             guard let self = self else { return }
             self.busy = false
-            guard let out = out else { self.message = "Не получилось: \(error ?? "нет ответа")"; return }
+            guard let out = out else { self.message = tr("Не получилось: %@", error ?? tr("нет ответа")); return }
             let store = ThemeStore.shared
             if let old = theme {
                 guard let i = store.themes.firstIndex(where: { $0.id == old.id }) else { self.message = ""; return }
                 self.undo = (store.themes[i], old.id)
                 store.themes[i].apply(out)
-                self.message = "Готово, тема изменена."
+                self.message = tr("Готово, тема изменена.")
             } else {
                 var t = LyricsTheme()
                 t.apply(out)
                 store.themes.insert(t, at: 0)       // newer themes win when several fit a song
                 self.selected = t.id
                 self.undo = nil
-                self.message = t.keywords.isEmpty && !t.allSongs ? "Готово. Допишите слова, по которым узнавать песни." : "Готово."
+                self.message = t.keywords.isEmpty && !t.allSongs ? tr("Готово. Допишите слова, по которым узнавать песни.") : tr("Готово.")
             }
             self.request = ""
         }
@@ -508,7 +510,7 @@ struct ThemesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Темы украшают окно с текстом для подходящих песен. Опишите тему словами, ИИ её соберёт.")
+            Text(tr("Темы украшают окно с текстом для подходящих песен. Опишите тему словами, ИИ её соберёт."))
                 .font(.system(size: 11)).foregroundColor(.secondary)
             create
             list
@@ -525,15 +527,15 @@ struct ThemesPage: View {
 
     private var create: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Например: для грустных песен дождь под текстом и синее свечение", text: $editor.request)
+            TextField(tr("Например: для грустных песен дождь под текстом и синее свечение"), text: $editor.request)
                 .textFieldStyle(.roundedBorder)
             HStack {
-                Button("Создать тему") { editor.generate(changing: nil) }
+                Button(tr("Создать тему")) { editor.generate(changing: nil) }
                 if let i = index {
-                    Button("Изменить «\(store.themes[i].name)»") { editor.generate(changing: store.themes[i]) }
+                    Button(tr("Изменить «%@»", store.themes[i].displayName)) { editor.generate(changing: store.themes[i]) }
                 }
                 if let u = editor.undo, let i = store.themes.firstIndex(where: { $0.id == u.id }) {
-                    Button("Отменить") { store.themes[i] = u.theme; editor.undo = nil; editor.message = "" }
+                    Button(tr("Отменить")) { store.themes[i] = u.theme; editor.undo = nil; editor.message = "" }
                 }
                 if editor.busy { ProgressView().controlSize(.small) }
             }
@@ -552,11 +554,11 @@ struct ThemesPage: View {
                         get: { t.enabled },
                         set: { on in if let i = store.themes.firstIndex(where: { $0.id == t.id }) { store.themes[i].enabled = on } }))
                         .labelsHidden()
-                    Text((t.decorations.first?.emoji ?? t.particles.first { $0 != "*" } ?? "🎵") + "  " + t.name)
+                    Text((t.decorations.first?.emoji ?? t.particles.first { $0 != "*" } ?? "🎵") + "  " + t.displayName)
                     Spacer()
-                    Text(t.allSongs ? "для всех песен" : "слов: \(t.keywords.count)").font(.system(size: 11)).foregroundColor(.secondary)
+                    Text(t.allSongs ? tr("для всех песен") : tr("слов: %@", String(t.keywords.count))).font(.system(size: 11)).foregroundColor(.secondary)
                     Button { store.themes.removeAll { $0.id == t.id } } label: { Image(systemName: "trash") }
-                        .buttonStyle(.plain).foregroundColor(.secondary).help("Удалить тему")
+                        .buttonStyle(.plain).foregroundColor(.secondary).help(tr("Удалить тему"))
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(index.map { store.themes[$0].id } == t.id ? 0.25 : 0)))
@@ -564,7 +566,7 @@ struct ThemesPage: View {
                 .onTapGesture { editor.selected = t.id }
             }
             if !store.themes.contains(where: { $0.id == LyricsTheme.newYearID }) {
-                Button("Вернуть новогоднюю тему") { store.themes.append(.newYear); editor.selected = LyricsTheme.newYearID }
+                Button(tr("Вернуть новогоднюю тему")) { store.themes.append(.newYear); editor.selected = LyricsTheme.newYearID }
             }
         }
     }
@@ -603,54 +605,54 @@ struct ThemeDetails: View {
 
             // Every change is stored at once; the button also takes over a field that is still being typed in
             HStack(spacing: 10) {
-                Button("Сохранить") {
+                Button(tr("Сохранить")) {
                     NSApp.keyWindow?.makeFirstResponder(nil)
                     saved = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saved = false }
                 }
-                Text(saved ? "Сохранено ✓" : "Изменения сохраняются и сами")
+                Text(saved ? tr("Сохранено ✓") : tr("Изменения сохраняются и сами"))
                     .font(.system(size: 11)).foregroundColor(saved ? .green : .secondary)
             }
-            row("Название") { CommitField(value: theme.name) { theme.name = String($0.prefix(40)) }.id(theme.id + "name") }
-            row("Что летает") { words(\.particles, separator: " ", LyricsTheme.cleanParticles).frame(width: 150) }
-            Text("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.").font(.system(size: 11)).foregroundColor(.secondary)
-            row("Движение") {
+            row(tr("Название")) { CommitField(value: theme.displayName) { theme.name = String($0.prefix(40)) }.id(theme.id + "name") }
+            row(tr("Что летает")) { words(\.particles, separator: " ", LyricsTheme.cleanParticles).frame(width: 150) }
+            Text(tr("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.")).font(.system(size: 11)).foregroundColor(.secondary)
+            row(tr("Движение")) {
                 Picker("", selection: $theme.motion) { ForEach(LyricsTheme.Motion.allCases, id: \.self) { Text($0.title).tag($0) } }
                     .labelsHidden().frame(width: 150)
                 Picker("", selection: $theme.layer) { ForEach(LyricsTheme.Layer.allCases, id: \.self) { Text($0.title).tag($0) } }
                     .labelsHidden().frame(width: 150)
             }
-            row("Количество") { Slider(value: $theme.amount, in: 0...100).frame(width: 200) }
-            row("Скорость") { Slider(value: $theme.speed, in: 0...100).frame(width: 200) }
-            row("Размер") { Slider(value: $theme.size, in: 6...60).frame(width: 200) }
-            row("Снег на тексте") {
+            row(tr("Количество")) { Slider(value: $theme.amount, in: 0...100).frame(width: 200) }
+            row(tr("Скорость")) { Slider(value: $theme.speed, in: 0...100).frame(width: 200) }
+            row(tr("Размер")) { Slider(value: $theme.size, in: 6...60).frame(width: 200) }
+            row(tr("Снег на тексте")) {
                 Picker("", selection: $theme.textSnow) { ForEach(LyricsTheme.TextSnow.allCases, id: \.self) { Text($0.title).tag($0) } }
                     .labelsHidden().frame(width: 150)
                 if theme.textSnow != .none { Slider(value: $theme.textSnowAmount, in: 5...100).frame(width: 150) }
             }
-            row("Сугроб внизу") { Slider(value: $theme.groundSnow, in: 0...100).frame(width: 200) }
-            row("Шапки на буквах") {
+            row(tr("Сугроб внизу")) { Slider(value: $theme.groundSnow, in: 0...100).frame(width: 200) }
+            row(tr("Шапки на буквах")) {
                 Picker("", selection: Binding(
                     get: { theme.letterHat.isEmpty ? 0 : theme.letterHat == LyricsTheme.santa ? 1 : 2 },
                     set: { theme.letterHat = ["", LyricsTheme.santa, "👑"][$0] })) {
-                        Text("Нет").tag(0); Text("Новогодние").tag(1); Text("Свой эмодзи").tag(2)
+                        Text(tr("Нет")).tag(0); Text(tr("Новогодние")).tag(1); Text(tr("Свой эмодзи")).tag(2)
                     }
                     .labelsHidden().frame(width: 150)
                 if !theme.letterHat.isEmpty {
                     if theme.letterHat != LyricsTheme.santa {
                         CommitField(value: theme.letterHat) { theme.letterHat = LyricsTheme.cleanHat($0) }.id(theme.id + "hat").frame(width: 50)
                     }
-                    Slider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help("Сколько букв")
+                    Slider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help(tr("Сколько букв"))
                 }
             }
-            row("По углам") {
-                Text(theme.decorations.isEmpty ? "ничего" : theme.decorations.map { $0.emoji }.joined(separator: " "))
-                if !theme.decorations.isEmpty { Button("Убрать") { theme.decorations = [] } }
+            row(tr("По углам")) {
+                Text(theme.decorations.isEmpty ? tr("ничего") : theme.decorations.map { $0.emoji }.joined(separator: " "))
+                if !theme.decorations.isEmpty { Button(tr("Убрать")) { theme.decorations = [] } }
             }
-            Toggle("Для всех песен", isOn: $theme.allSongs)
+            Toggle(tr("Для всех песен"), isOn: $theme.allSongs)
             if !theme.allSongs {
-                row("Слова песен") { words(\.keywords, separator: ",", LyricsTheme.cleanKeywords) }
-                Text("Тема включится, если слово есть в названии, альбоме или имени артиста либо часто встречается в тексте.")
+                row(tr("Слова песен")) { words(\.keywords, separator: ",", LyricsTheme.cleanKeywords) }
+                Text(tr("Тема включится, если слово есть в названии, альбоме или имени артиста либо часто встречается в тексте."))
                     .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

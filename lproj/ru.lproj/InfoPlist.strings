@@ -1,0 +1,4 @@
+NSAppleEventsUsageDescription = "Aitore показывает трек из Spotify или Apple Music и управляет воспроизведением в музыкальном островке.";
+NSAudioCaptureUsageDescription = "Aitore слушает звук музыкального плеера, чтобы эквалайзер в островке двигался в такт музыке.";
+NSMicrophoneUsageDescription = "Aitore слушает голосовую команду, только пока вы нажали кнопку микрофона в островке.";
+NSSpeechRecognitionUsageDescription = "Aitore распознаёт голосовые команды для Spotify: «включи альбом …», «пауза», «дальше».";

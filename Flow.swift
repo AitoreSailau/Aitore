@@ -9,7 +9,7 @@ import SwiftUI
 /// How the equalizer bars are coloured
 enum BarColors: Int, CaseIterable {
     case single, own, gradient
-    var title: String { ["Один цвет", "Свой у каждой полоски", "Градиент"][rawValue] }
+    var title: String { [tr("Один цвет"), tr("Свой у каждой полоски"), tr("Градиент")][rawValue] }
 }
 
 enum Palette {

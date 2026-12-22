@@ -108,13 +108,13 @@ final class Updater {
     private func handleFeed(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
         busy = false
         guard error == nil, let http = response as? HTTPURLResponse else {
-            state = .failed("нет связи с GitHub"); return
+            state = .failed(tr("нет связи с GitHub")); return
         }
         if http.statusCode == 404 { state = .upToDate; return }          // no releases yet
         guard http.statusCode == 200, let data = data,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else {
-            state = .failed("GitHub ответил \(http.statusCode)"); return
+            state = .failed(tr("GitHub ответил %@", "\(http.statusCode)")); return
         }
         let version = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
         guard Updater.isNewer(version, than: currentVersion) else { state = .upToDate; return }
@@ -130,7 +130,7 @@ final class Updater {
         // We already tried to install exactly this version and ended up on the old one again
         if defaults.string(forKey: "updatePending") == version {
             defaults.removeObject(forKey: "updatePending")
-            state = .failed("не удалось установить \(version) автоматически")
+            state = .failed(tr("не удалось установить %@ автоматически", "\(version)"))
             return
         }
         if autoInstall() { install() } else { state = .available(version) }
@@ -142,7 +142,7 @@ final class Updater {
     /// Returns an error text, or nil when the helper is running and the app should quit.
     private func stage(_ tmp: URL?, _ response: URLResponse?, _ error: Error?, appPath: String) -> String? {
         guard error == nil, let tmp = tmp, (response as? HTTPURLResponse)?.statusCode == 200 else {
-            return "не удалось скачать обновление"
+            return tr("не удалось скачать обновление")
         }
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("aitore-update-\(UUID().uuidString)")
@@ -153,23 +153,23 @@ final class Updater {
         do {
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
             try fm.moveItem(at: tmp, to: zip)
-        } catch { return bail("не удалось сохранить обновление") }
+        } catch { return bail(tr("не удалось сохранить обновление")) }
 
         guard Updater.run("/usr/bin/ditto", ["-x", "-k", zip.path, out.path]) == 0 else {
-            return bail("архив не распаковывается")
+            return bail(tr("архив не распаковывается"))
         }
         let apps = ((try? fm.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "app" }
-        guard apps.count == 1, let newApp = apps.first else { return bail("в архиве нет приложения") }
+        guard apps.count == 1, let newApp = apps.first else { return bail(tr("в архиве нет приложения")) }
 
         guard let bundle = Bundle(url: newApp), bundle.bundleIdentifier == Bundle.main.bundleIdentifier else {
-            return bail("в архиве другое приложение")
+            return bail(tr("в архиве другое приложение"))
         }
         let newVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         guard Updater.isNewer(newVersion, than: currentVersion) else {
-            return bail("версия в архиве (\(newVersion)) не новее текущей")
+            return bail(tr("версия в архиве (%@) не новее текущей", "\(newVersion)"))
         }
         guard Updater.signatureMatchesRunningApp(newApp) else {
-            return bail("подпись обновления не совпадает с подписью приложения")
+            return bail(tr("подпись обновления не совпадает с подписью приложения"))
         }
 
         // Wait for this process to exit, swap the bundles (rolling back on failure), relaunch
@@ -195,7 +195,7 @@ final class Updater {
         defaults.set(newVersion, forKey: "updatePending")
         do { try p.run() } catch {
             defaults.removeObject(forKey: "updatePending")
-            return bail("не удалось запустить установку")
+            return bail(tr("не удалось запустить установку"))
         }
         return nil
     }
@@ -205,11 +205,11 @@ final class Updater {
     /// nil when this copy of the app can update itself, otherwise the reason why not
     private func unsupportedReason() -> String? {
         let path = Bundle.main.bundlePath
-        guard path.hasSuffix(".app"), !currentVersion.isEmpty else { return "приложение запущено не из .app" }
-        if path.contains("/AppTranslocation/") { return "перенесите приложение в «Программы» и откройте заново" }
+        guard path.hasSuffix(".app"), !currentVersion.isEmpty else { return tr("приложение запущено не из .app") }
+        if path.contains("/AppTranslocation/") { return tr("перенесите приложение в «Программы» и откройте заново") }
         let parent = (path as NSString).deletingLastPathComponent
-        guard FileManager.default.isWritableFile(atPath: parent) else { return "нет прав на запись в \(parent)" }
-        guard Updater.hasStableSignature() else { return "сборка без постоянной подписи" }
+        guard FileManager.default.isWritableFile(atPath: parent) else { return tr("нет прав на запись в %@", "\(parent)") }
+        guard Updater.hasStableSignature() else { return tr("сборка без постоянной подписи") }
         return nil
     }
 

@@ -8,10 +8,10 @@ enum Effect: Int, CaseIterable {
     case off, single, series, fade
     var title: String {
         switch self {
-        case .off: return "Нет"
-        case .single: return "Одиночный клик"
-        case .series: return "Серия быстрых"
-        case .fade: return "Длинная затухающая"
+        case .off: return tr("Нет")
+        case .single: return tr("Одиночный клик")
+        case .series: return tr("Серия быстрых")
+        case .fade: return tr("Длинная затухающая")
         }
     }
 }
@@ -438,6 +438,7 @@ final class ClosureTarget: NSObject {
 
 final class SettingsWindow {
     let window: NSWindow
+    static let languageChanged = Notification.Name("AitoreLanguageChanged")
     private var targets: [ClosureTarget] = []
     private var selected = 1
     private let example = IslandExampleState()
@@ -447,7 +448,7 @@ final class SettingsWindow {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Aitore — Настройки"
+        window.title = tr("Aitore — Настройки")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -530,17 +531,17 @@ final class SettingsWindow {
         header.font = NSFont.boldSystemFont(ofSize: 14)
 
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-        popup.addItems(withTitles: ["Нет", "Одиночный клик"])
+        popup.addItems(withTitles: [tr("Нет"), tr("Одиночный клик")])
         popup.selectItem(at: p.effect == .single ? 1 : 0)
         bind(popup) { p.effect = popup.indexOfSelectedItem == 1 ? .single : .off }
 
-        let test = NSButton(title: "Проверить", target: nil, action: nil)
+        let test = NSButton(title: tr("Проверить"), target: nil, action: nil)
         bind(test) { haptics.fireNow(haptics.id(p.level)) }
 
         var rows: [NSView] = [header]
         if let hint = hint { rows.append(note(hint)) }
-        rows.append(labelRow("Эффект", popup))
-        rows.append(labelRow("Сила", slider(1, 4, p.level, unit: " / 4", ticks: true) { p.level = $0 }))
+        rows.append(labelRow(tr("Эффект"), popup))
+        rows.append(labelRow(tr("Сила"), slider(1, 4, p.level, unit: " / 4", ticks: true) { p.level = $0 }))
         rows.append(contentsOf: extra)
         rows.append(test)
         return vstack(rows)
@@ -555,21 +556,21 @@ final class SettingsWindow {
         popup.selectItem(at: p.effect.rawValue)
         bind(popup) { p.effect = Effect(rawValue: popup.indexOfSelectedItem) ?? .off }
 
-        let cb = NSButton(checkboxWithTitle: "Подсветка: гаснет и плавно загорается", target: nil, action: nil)
+        let cb = NSButton(checkboxWithTitle: tr("Подсветка: гаснет и плавно загорается"), target: nil, action: nil)
         cb.state = p.light ? .on : .off
         bind(cb) { p.light = (cb.state == .on) }
 
-        let test = NSButton(title: "Проверить", target: nil, action: nil)
+        let test = NSButton(title: tr("Проверить"), target: nil, action: nil)
         bind(test) { trigger(p) }
 
         var rows: [NSView] = [header]
         if let hint = hint { rows.append(note(hint)) }
         rows.append(contentsOf: [
-            labelRow("Эффект", popup),
-            labelRow("Сила", slider(1, 4, p.level, unit: " / 4", ticks: true) { p.level = $0 }),
-            labelRow("Серия: число вибраций", slider(1, 8, p.count, unit: "", ticks: true) { p.count = $0 }),
-            labelRow("Серия: пауза", slider(20, 200, p.gapMs, unit: " мс") { p.gapMs = $0 }),
-            labelRow("Затухающая: длительность", slider(200, 2000, p.fadeMs, unit: " мс") { p.fadeMs = $0 }),
+            labelRow(tr("Эффект"), popup),
+            labelRow(tr("Сила"), slider(1, 4, p.level, unit: " / 4", ticks: true) { p.level = $0 }),
+            labelRow(tr("Серия: число вибраций"), slider(1, 8, p.count, unit: "", ticks: true) { p.count = $0 }),
+            labelRow(tr("Серия: пауза"), slider(20, 200, p.gapMs, unit: tr(" мс")) { p.gapMs = $0 }),
+            labelRow(tr("Затухающая: длительность"), slider(200, 2000, p.fadeMs, unit: tr(" мс")) { p.fadeMs = $0 }),
             cb,
             test
         ])
@@ -593,6 +594,7 @@ final class SettingsWindow {
     }
 
     private func rebuild() {
+        window.title = tr("Aitore — Настройки")
         targets.removeAll()
         build()
     }
@@ -613,51 +615,51 @@ final class SettingsWindow {
         // Tab 1: Enter and Space
         let keys = page([
             section("Enter", enterP), separator(),
-            section("Пробел", spaceP)
+            section(tr("Пробел"), spaceP)
         ])
 
         // Tab 2: all other keys + backlight timing
-        let gh = NSTextField(labelWithString: "Подсветка")
+        let gh = NSTextField(labelWithString: tr("Подсветка"))
         gh.font = NSFont.boldSystemFont(ofSize: 14)
         let others = page([
-            simpleSection("Остальные клавиши", otherP), separator(),
+            simpleSection(tr("Остальные клавиши"), otherP), separator(),
             vstack([
                 gh,
-                labelRow("Время плавного возврата", slider(100, 2000, lightFadeMs, unit: " мс") { lightFadeMs = $0 })
+                labelRow(tr("Время плавного возврата"), slider(100, 2000, lightFadeMs, unit: tr(" мс")) { lightFadeMs = $0 })
             ])
         ])
 
         // Tab 3: trackpad – touch and zoom
-        let ignoreTyping = NSButton(checkboxWithTitle: "Не вибрировать во время печати (ладони)", target: nil, action: nil)
+        let ignoreTyping = NSButton(checkboxWithTitle: tr("Не вибрировать во время печати (ладони)"), target: nil, action: nil)
         ignoreTyping.state = touchIgnoreTyping ? .on : .off
         bind(ignoreTyping) { touchIgnoreTyping = (ignoreTyping.state == .on) }
 
         let pad = page([
-            simpleSection("Касание трекпада", touchP,
-                          note: "Вибрация в момент, когда палец касается трекпада",
+            simpleSection(tr("Касание трекпада"), touchP,
+                          note: tr("Вибрация в момент, когда палец касается трекпада"),
                           extra: [ignoreTyping]),
             separator(),
-            simpleSection("Зум", zoomP,
-                          note: "Щелчки при увеличении щипком (и двойном касании двумя пальцами)",
-                          extra: [labelRow("Щелчок каждые", slider(2, 20, zoomStepPct, unit: " %") { zoomStepPct = $0 })])
+            simpleSection(tr("Зум"), zoomP,
+                          note: tr("Щелчки при увеличении щипком (и двойном касании двумя пальцами)"),
+                          extra: [labelRow(tr("Щелчок каждые"), slider(2, 20, zoomStepPct, unit: " %") { zoomStepPct = $0 })])
         ])
 
         // Tab 4: multi-finger swipe – full set of effects
         let fingers = NSPopUpButton(frame: .zero, pullsDown: false)
-        fingers.addItems(withTitles: ["3 пальца", "4 пальца", "3 или 4 пальца"])
+        fingers.addItems(withTitles: [tr("3 пальца"), tr("4 пальца"), tr("3 или 4 пальца")])
         fingers.selectItem(at: min(max(swipeFingerMode, 0), 2))
         bind(fingers) { swipeFingerMode = fingers.indexOfSelectedItem }
 
         let swipe = page([
-            section("Свайп несколькими пальцами", swipeP,
-                    note: "Вибрация, когда вы проводите пальцами по трекпаду"),
+            section(tr("Свайп несколькими пальцами"), swipeP,
+                    note: tr("Вибрация, когда вы проводите пальцами по трекпаду")),
             separator(),
-            labelRow("Сколько пальцев", fingers),
-            labelRow("Порог движения", slider(3, 30, swipeThresholdPct, unit: " %") { swipeThresholdPct = $0 })
+            labelRow(tr("Сколько пальцев"), fingers),
+            labelRow(tr("Порог движения"), slider(3, 30, swipeThresholdPct, unit: " %") { swipeThresholdPct = $0 })
         ])
 
         // Tab 5: music island
-        let islandOn = NSButton(checkboxWithTitle: "Показывать островок у выреза экрана", target: nil, action: nil)
+        let islandOn = NSButton(checkboxWithTitle: tr("Показывать островок у выреза экрана"), target: nil, action: nil)
         islandOn.state = islandEnabled ? .on : .off
         bind(islandOn) { island?.setEnabled(islandOn.state == .on) }
         let eq = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -684,7 +686,7 @@ final class SettingsWindow {
         barColors.addItems(withTitles: BarColors.allCases.map { $0.title })
         barColors.selectItem(at: ip.barColors.rawValue)
         bind(barColors) { [unowned barColors] in ip.barColors = BarColors(rawValue: barColors.indexOfSelectedItem) ?? .gradient }
-        let resetIsland = NSButton(title: "Вернуть как было", target: nil, action: nil)
+        let resetIsland = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
         bind(resetIsland) { [weak self] in
             ip.reset()
             showIsland(true)
@@ -692,53 +694,53 @@ final class SettingsWindow {
         }
         let music = page(exampleViews + [
             vstack([
-                note("Показывает, что сейчас играет. Наведите мышь — откроется плеер."),
+                note(tr("Показывает, что сейчас играет. Наведите мышь — откроется плеер.")),
                 islandOn,
-                labelRow("Эквалайзер", eq),
-                labelRow("Плавность", slider(0, 100, eqSmoothness, unit: " %") {
+                labelRow(tr("Эквалайзер"), eq),
+                labelRow(tr("Плавность"), slider(0, 100, eqSmoothness, unit: " %") {
                     eqSmoothness = $0
                     island?.model.update()
                 }),
-                note("Слушает только плеер, а не все звуки Mac. На паузе захват полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+                note(tr("Слушает только плеер, а не все звуки Mac. На паузе захват полностью выключен.\n«По звуку» попросит доступ «Запись звука системы».")),
             ]),
             separator(),
             vstack([
-                header("Откуда брать музыку"),
+                header(tr("Откуда брать музыку")),
                 checkbox("Spotify", src.spotify) { src.spotify = $0 },
                 checkbox("Apple Music", src.music) { src.music = $0 },
-                checkbox("Другие плееры: Яндекс Музыка, Tidal, Deezer…", src.others) { src.others = $0 },
-                checkbox("Музыка в браузере", src.browsers) { src.browsers = $0 },
-                note("Если играет несколько, показывается тот, что включили последним. Видео, звонки\nи подкасты не показываются. В браузере музыка узнаётся по артисту и альбому."),
+                checkbox(tr("Другие плееры: Яндекс Музыка, Tidal, Deezer…"), src.others) { src.others = $0 },
+                checkbox(tr("Музыка в браузере"), src.browsers) { src.browsers = $0 },
+                note(tr("Если играет несколько, показывается тот, что включили последним. Видео, звонки\nи подкасты не показываются. В браузере музыка узнаётся по артисту и альбому.")),
             ]),
             separator(),
             vstack([
-                header("Цвета из обложки"),
-                labelRow("Полоски эквалайзера", barColors),
-                checkbox("Цвета полосок переливаются", ip.barsFlow) { ip.barsFlow = $0 },
-                checkbox("Градиент на кнопках, ползунке и фоне текста песни", ip.flowAll) { ip.flowAll = $0 },
-                labelRow("Скорость перелива", slider(0, 100, ip.flowSpeed, unit: " %") { ip.flowSpeed = $0 }),
-                note("Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется."),
+                header(tr("Цвета из обложки")),
+                labelRow(tr("Полоски эквалайзера"), barColors),
+                checkbox(tr("Цвета полосок переливаются"), ip.barsFlow) { ip.barsFlow = $0 },
+                checkbox(tr("Градиент на кнопках, ползунке и фоне текста песни"), ip.flowAll) { ip.flowAll = $0 },
+                labelRow(tr("Скорость перелива"), slider(0, 100, ip.flowSpeed, unit: " %") { ip.flowSpeed = $0 }),
+                note(tr("Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется.")),
             ]),
             separator(),
             vstack([
-                header("Свёрнутый"),
-                labelRow("Ширина по бокам выреза", slider(IslandPrefs.earRange.lowerBound, IslandPrefs.earRange.upperBound, ip.ear, unit: " pt") {
+                header(tr("Свёрнутый")),
+                labelRow(tr("Ширина по бокам выреза"), slider(IslandPrefs.earRange.lowerBound, IslandPrefs.earRange.upperBound, ip.ear, unit: " pt") {
                     ip.ear = $0; showIsland(false)
                 }),
-                labelRow("Высота ниже выреза", slider(IslandPrefs.extraRange.lowerBound, IslandPrefs.extraRange.upperBound, ip.extra, unit: " pt") {
+                labelRow(tr("Высота ниже выреза"), slider(IslandPrefs.extraRange.lowerBound, IslandPrefs.extraRange.upperBound, ip.extra, unit: " pt") {
                     ip.extra = $0; showIsland(false)
                 }),
-                header("Раскрытый"),
-                labelRow("Ширина", slider(IslandPrefs.widthRange.lowerBound, IslandPrefs.widthRange.upperBound, ip.width, unit: " pt") {
+                header(tr("Раскрытый")),
+                labelRow(tr("Ширина"), slider(IslandPrefs.widthRange.lowerBound, IslandPrefs.widthRange.upperBound, ip.width, unit: " pt") {
                     ip.width = $0; showIsland(true)
                 }),
-                labelRow("Высота", slider(IslandPrefs.heightRange.lowerBound, IslandPrefs.heightRange.upperBound, ip.height, unit: " pt") {
+                labelRow(tr("Высота"), slider(IslandPrefs.heightRange.lowerBound, IslandPrefs.heightRange.upperBound, ip.height, unit: " pt") {
                     ip.height = $0; showIsland(true)
                 }),
-                note("Пример наверху меняется сразу. Если кнопки не помещаются, островок сам станет шире."),
+                note(tr("Пример наверху меняется сразу. Если кнопки не помещаются, островок сам станет шире.")),
             ]),
             separator(),
-            vstack([header("Кнопки")] + IslandButton.allCases.map { b in
+            vstack([header(tr("Кнопки"))] + IslandButton.allCases.map { b in
                 let side = NSPopUpButton(frame: .zero, pullsDown: false)
                 side.addItems(withTitles: IslandButton.Side.allCases.map { $0.title })
                 side.selectItem(at: ip.side(b).rawValue)
@@ -748,7 +750,7 @@ final class SettingsWindow {
                 }
                 return labelRow(b.title, side)
             } + [
-                labelRow("Размер кнопок", slider(IslandPrefs.scaleRange.lowerBound, IslandPrefs.scaleRange.upperBound, ip.buttonScale, unit: " %") {
+                labelRow(tr("Размер кнопок"), slider(IslandPrefs.scaleRange.lowerBound, IslandPrefs.scaleRange.upperBound, ip.buttonScale, unit: " %") {
                     ip.buttonScale = $0; showIsland(true)
                 }),
                 resetIsland,
@@ -759,36 +761,36 @@ final class SettingsWindow {
         let lp = LyricsPrefs.shared
         let applyLyrics = { island?.model.lyricsWindow.applyPrefs() }
         let align = NSPopUpButton(frame: .zero, pullsDown: false)
-        align.addItems(withTitles: ["По левому краю", "По центру"])
+        align.addItems(withTitles: [tr("По левому краю"), tr("По центру")])
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
-        let openLyrics = NSButton(title: "Показать / скрыть окно", target: nil, action: nil)
+        let openLyrics = NSButton(title: tr("Показать / скрыть окно"), target: nil, action: nil)
         bind(openLyrics) { island?.model.lyricsWindow.toggle() }
-        let resetLyrics = NSButton(title: "Вернуть как было", target: nil, action: nil)
+        let resetLyrics = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
         bind(resetLyrics) { [weak self] in
             lp.reset(); applyLyrics()
             DispatchQueue.main.async { self?.rebuild() }
         }
         let lyricsPage = page([
             vstack([
-                header("Окно с текстом песни"),
-                note("Открывается кнопкой TT в островке. Тяните за край или угол, чтобы изменить\nразмер окна, и за текст, чтобы его передвинуть. Щипок на трекпаде меняет размер букв."),
+                header(tr("Окно с текстом песни")),
+                note(tr("Открывается кнопкой TT в островке. Тяните за край или угол, чтобы изменить\nразмер окна, и за текст, чтобы его передвинуть. Щипок на трекпаде меняет размер букв.")),
                 openLyrics,
-                labelRow("Размер текста", slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
-                labelRow("Непрозрачность фона", slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
-                note("0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки."),
-                labelRow("Свечение строки", slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
-                labelRow("Скругление углов", slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
-                labelRow("Выравнивание", align),
-                checkbox("Текущая строка в цвет обложки", lp.accentLine) { lp.accentLine = $0 },
-                checkbox("Разноцветные строки, если обложка разноцветная", lp.rainbow) { lp.rainbow = $0 },
-                checkbox("Держать поверх всех окон", lp.onTop) { lp.onTop = $0; applyLyrics() },
+                labelRow(tr("Размер текста"), slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
+                labelRow(tr("Непрозрачность фона"), slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
+                note(tr("0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки.")),
+                labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
+                labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
+                labelRow(tr("Выравнивание"), align),
+                checkbox(tr("Текущая строка в цвет обложки"), lp.accentLine) { lp.accentLine = $0 },
+                checkbox(tr("Разноцветные строки, если обложка разноцветная"), lp.rainbow) { lp.rainbow = $0 },
+                checkbox(tr("Держать поверх всех окон"), lp.onTop) { lp.onTop = $0; applyLyrics() },
             ]),
             separator(),
             vstack([
-                header("Караоке"),
-                labelRow("Сдвиг строк", slider(-3000, 3000, lp.offsetMs, unit: " мс") { lp.offsetMs = $0; applyLyrics() }),
-                note("Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней."),
+                header(tr("Караоке")),
+                labelRow(tr("Сдвиг строк"), slider(-3000, 3000, lp.offsetMs, unit: tr(" мс")) { lp.offsetMs = $0; applyLyrics() }),
+                note(tr("Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней.")),
             ]),
             resetLyrics,
         ])
@@ -796,7 +798,7 @@ final class SettingsWindow {
         // Tab 6: voice assistant (Spotify Web API login)
         let api = SpotifyAPI.shared
         let idField = NSTextField(string: api.clientID)
-        idField.placeholderString = "Client ID из Spotify Developer"
+        idField.placeholderString = tr("Client ID из Spotify Developer")
         idField.widthAnchor.constraint(equalToConstant: 250).isActive = true
         idField.cell?.sendsActionOnEndEditing = true
         bind(idField) { api.clientID = idField.stringValue }
@@ -808,11 +810,11 @@ final class SettingsWindow {
         let loginBtn = NSButton(title: "", target: nil, action: nil)
         let refresh = {
             if api.isLoggedIn {
-                status.stringValue = "Spotify: вход выполнен ✓"
-                loginBtn.title = "Выйти"
+                status.stringValue = tr("Spotify: вход выполнен ✓")
+                loginBtn.title = tr("Выйти из Spotify")
             } else {
-                status.stringValue = "Spotify: не подключён" + (api.lastError.map { " (\($0))" } ?? "")
-                loginBtn.title = "Войти в Spotify…"
+                status.stringValue = tr("Spotify: не подключён") + (api.lastError.map { " (\($0))" } ?? "")
+                loginBtn.title = tr("Войти в Spotify…")
             }
         }
         bind(loginBtn) {
@@ -823,41 +825,41 @@ final class SettingsWindow {
         refresh()
         // Optional: Claude for free-form requests
         let brain = ClaudeBrain.shared
-        let ch = NSTextField(labelWithString: "Умный помощник (по желанию)")
+        let ch = NSTextField(labelWithString: tr("Умный помощник (по желанию)"))
         ch.font = NSFont.boldSystemFont(ofSize: 13)
         let keyField = NSSecureTextField(string: "")
-        keyField.placeholderString = brain.isOn ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-or-… или sk-ant-…"
+        keyField.placeholderString = brain.isOn ? tr("ключ сохранён — вставьте новый, чтобы заменить") : tr("sk-or-… или sk-ant-…")
         keyField.widthAnchor.constraint(equalToConstant: 250).isActive = true
         keyField.cell?.sendsActionOnEndEditing = true
-        let brainStatus = NSTextField(labelWithString: brain.isOn ? "\(brain.providerName): включён ✓" : "Выключен (работает простой разбор фраз)")
+        let brainStatus = NSTextField(labelWithString: brain.isOn ? tr("%@: включён ✓", "\(brain.providerName)") : tr("Выключен (работает простой разбор фраз)"))
         let saveKey = { (text: String) in
             guard ClaudeBrain.cleanKey(text) != nil else {
                 keyField.stringValue = ""
-                brainStatus.stringValue = "Это не ключ: он начинается с sk-or- или sk-ant-. Скопируйте его целиком"
+                brainStatus.stringValue = tr("Это не ключ: он начинается с sk-or- или sk-ant-. Скопируйте его целиком")
                 return
             }
             brain.apiKey = text
             keyField.stringValue = ""
-            keyField.placeholderString = "ключ сохранён — вставьте новый, чтобы заменить"
-            brainStatus.stringValue = "\(brain.providerName): включён ✓"
+            keyField.placeholderString = tr("ключ сохранён — вставьте новый, чтобы заменить")
+            brainStatus.stringValue = tr("%@: включён ✓", "\(brain.providerName)")
         }
         bind(keyField) { if !keyField.stringValue.isEmpty { saveKey(keyField.stringValue) } }
-        let pasteKey = NSButton(title: "Вставить", target: nil, action: nil)
+        let pasteKey = NSButton(title: tr("Вставить"), target: nil, action: nil)
         bind(pasteKey) { saveKey(NSPasteboard.general.string(forType: .string) ?? "") }
         let keyRow = NSStackView(views: [keyField, pasteKey])
         keyRow.spacing = 8
-        let removeKey = NSButton(title: "Удалить ключ", target: nil, action: nil)
+        let removeKey = NSButton(title: tr("Удалить ключ"), target: nil, action: nil)
         bind(removeKey) {
             brain.apiKey = nil
-            keyField.placeholderString = "sk-or-… или sk-ant-…"
-            brainStatus.stringValue = "Выключен (работает простой разбор фраз)"
+            keyField.placeholderString = tr("sk-or-… или sk-ant-…")
+            brainStatus.stringValue = tr("Выключен (работает простой разбор фраз)")
         }
 
         let voicePage = page([
             vstack([
-                note("Кнопка с микрофоном в островке. Скажите: «включи альбом Master of Puppets»,\n«поставь плейлист для учёбы», «включи артиста Metric», «пауза», «дальше»."),
-                note("Речь распознаёт macOS. Spotify нужен только для поиска — один раз:"),
-                note("1. Откройте developer.spotify.com → Dashboard → Create app.\n2. В Redirect URIs добавьте адрес ниже, отметьте Web API, сохраните.\n3. Скопируйте Client ID сюда и нажмите «Войти в Spotify»."),
+                note(tr("Кнопка с микрофоном в островке. Скажите: «включи альбом Master of Puppets»,\n«поставь плейлист для учёбы», «включи артиста Metric», «пауза», «дальше».")),
+                note(tr("Речь распознаёт macOS. Spotify нужен только для поиска — один раз:")),
+                note(tr("1. Откройте developer.spotify.com → Dashboard → Create app.\n2. В Redirect URIs добавьте адрес ниже, отметьте Web API, сохраните.\n3. Скопируйте Client ID сюда и нажмите «Войти в Spotify».")),
                 labelRow("Redirect URI", redirect),
                 labelRow("Client ID", idField),
                 loginBtn,
@@ -866,8 +868,8 @@ final class SettingsWindow {
             separator(),
             vstack([
                 ch,
-                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?»), помнит последние команды и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5.\nКлюч хранится в связке ключей macOS."),
-                labelRow("API-ключ", keyRow),
+                note(tr("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?»), помнит последние команды и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5.\nКлюч хранится в связке ключей macOS.")),
+                labelRow(tr("API-ключ"), keyRow),
                 removeKey,
                 brainStatus,
             ])
@@ -888,27 +890,42 @@ final class SettingsWindow {
 
         let supportPage = page([NSHostingView(rootView: SupportPage())])
 
+        let lang = NSPopUpButton(frame: .zero, pullsDown: false)
+        lang.addItems(withTitles: Language.allCases.map { $0.title })
+        lang.selectItem(at: Language.chosen.rawValue)
+        bind(lang) { [weak self, unowned lang] in
+            Language.chosen = Language(rawValue: lang.indexOfSelectedItem) ?? .system
+            NotificationCenter.default.post(name: SettingsWindow.languageChanged, object: nil)
+            DispatchQueue.main.async { self?.rebuild() }       // not while this popup's action is running
+        }
+        let languagePage = page([
+            labelRow(tr("Язык приложения"), lang),
+            note(tr("Голосовые команды тоже распознаются на выбранном языке.")),
+            note(tr("Версия %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")),
+        ])
+
         let split = SettingsSplitView(sections: [
-            .group("Вибрация"),
-            .init(title: "Enter и пробел", symbol: "return", page: keys.view),
-            .init(title: "Клавиши", symbol: "keyboard", page: others.view),
-            .init(title: "Трекпад", symbol: "hand.tap", page: pad.view),
-            .init(title: "Свайп", symbol: "hand.draw", page: swipe.view),
-            .group("Музыка"),
-            .init(title: "Островок", symbol: "music.note", page: music.view),
-            .init(title: "Текст песни", symbol: "text.quote", page: lyricsPage.view),
-            .init(title: "Темы караоке", symbol: "sparkles", page: themesPage.view),
-            .init(title: "Экран блокировки", symbol: "lock.fill", page: lockPage.view),
-            .init(title: "Голос", symbol: "mic", page: voicePage.view),
+            .group(tr("Вибрация")),
+            .init(title: tr("Enter и пробел"), symbol: "return", page: keys.view),
+            .init(title: tr("Клавиши"), symbol: "keyboard", page: others.view),
+            .init(title: tr("Трекпад"), symbol: "hand.tap", page: pad.view),
+            .init(title: tr("Свайп"), symbol: "hand.draw", page: swipe.view),
+            .group(tr("Музыка")),
+            .init(title: tr("Островок"), symbol: "music.note", page: music.view),
+            .init(title: tr("Текст песни"), symbol: "text.quote", page: lyricsPage.view),
+            .init(title: tr("Темы караоке"), symbol: "sparkles", page: themesPage.view),
+            .init(title: tr("Экран блокировки"), symbol: "lock.fill", page: lockPage.view),
+            .init(title: tr("Голос"), symbol: "mic", page: voicePage.view),
             .group("Aitore"),
-            .init(title: "Поддержать", symbol: "heart.fill", page: supportPage.view),
+            .init(title: Language.isEnglish ? "Language · Язык" : "Язык · Language", symbol: "globe", page: languagePage.view),
+            .init(title: tr("Поддержать"), symbol: "heart.fill", page: supportPage.view),
         ], selected: selected)
         split.onSelect = { [weak self] in self?.selected = $0 }
 
         // Keep the size the user chose when the pages are rebuilt
         let size = window.contentView is SettingsSplitView ? window.contentRect(forFrameRect: window.frame).size : nil
         let w = SettingsSplitView.sidebarWidth + 24
-            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, lockPage, voicePage, supportPage].map { $0.size.width }.max() ?? 540)
+            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, lockPage, voicePage, languagePage, supportPage].map { $0.size.width }.max() ?? 540)
         window.contentView = split
         window.contentMinSize = NSSize(width: w, height: 420)
         window.setContentSize(size ?? NSSize(width: w, height: 680))
@@ -952,14 +969,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A menu bar app has no visible main menu, but ⌘V, ⌘C, ⌘A… in text fields and ⌘W come from it
     static func makeMainMenu() -> NSMenu {
         let main = NSMenu()
-        let edit = NSMenu(title: "Правка")
-        edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Скопировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let win = NSMenu(title: "Окно")
-        win.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let edit = NSMenu(title: tr("Правка"))
+        edit.addItem(withTitle: tr("Отменить"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Вырезать"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Скопировать"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Вставить"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Выбрать всё"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let win = NSMenu(title: tr("Окно"))
+        win.addItem(withTitle: tr("Закрыть"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         for m in [NSMenu(title: "Aitore"), edit, win] {
             let item = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
             item.submenu = m
@@ -976,59 +993,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updater = Updater(autoInstall: { autoUpdate }, quit: { NSApp.terminate(nil) })
         updater.onChange = { [weak self] in self?.refreshUpdateItem() }
 
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        enabledItem = NSMenuItem(title: "Вибрация включена", action: #selector(toggleEnabled), keyEquivalent: "")
-        enabledItem.target = self
-        enabledItem.state = appEnabled ? .on : .off
-        menu.addItem(enabledItem)
-
-        let s = NSMenuItem(title: "Настройки…", action: #selector(openSettings), keyEquivalent: ",")
-        s.target = self
-        menu.addItem(s)
-
-        menu.addItem(.separator())
-        if Bundle.main.bundlePath.contains("/AppTranslocation/") {
-            let w = NSMenuItem(title: "⚠︎ Запущено из «Загрузок» — перенесите в «Программы»", action: nil, keyEquivalent: "")
-            w.isEnabled = false
-            menu.addItem(w)
+        buildMenu()
+        NotificationCenter.default.addObserver(forName: SettingsWindow.languageChanged, object: nil, queue: .main) { [weak self] _ in
+            NSApp.mainMenu = AppDelegate.makeMainMenu()
+            self?.buildMenu()
         }
-        keysItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        keysItem.isEnabled = false
-        menu.addItem(keysItem)
-        inputMonitoringItem = NSMenuItem(title: "Открыть настройки Input Monitoring…", action: #selector(openInputMonitoring), keyEquivalent: "")
-        inputMonitoringItem.target = self
-        menu.addItem(inputMonitoringItem)
-        let info = [
-            haptics.hasPrivateActuator ? "Вибрация: прямой доступ к трекпаду"
-                                       : "Вибрация: fallback (только при касании трекпада)",
-            haptics.hasTouchDetection ? "Касание трекпада: определяется" : "Касание трекпада: недоступно"
-        ]
-        for t in info {
-            let i = NSMenuItem(title: t, action: nil, keyEquivalent: "")
-            i.isEnabled = false
-            menu.addItem(i)
-        }
-        backlightItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        backlightItem.isEnabled = false
-        menu.addItem(backlightItem)
-        refreshBacklightItem()
-        refreshKeysItem()
-
-        menu.addItem(.separator())
-        updateItem = NSMenuItem(title: "", action: #selector(updateAction), keyEquivalent: "")
-        updateItem.target = self
-        menu.addItem(updateItem)
-        autoUpdateItem = NSMenuItem(title: "Обновлять автоматически", action: #selector(toggleAutoUpdate), keyEquivalent: "")
-        autoUpdateItem.target = self
-        autoUpdateItem.state = autoUpdate ? .on : .off
-        menu.addItem(autoUpdateItem)
-        refreshUpdateItem()
-
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        menu.delegate = self
-        statusItem.menu = menu
 
         // Look for a new release shortly after launch and then every 6 hours
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.updater.check() }
@@ -1056,20 +1025,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Again when the language changes
+    private func buildMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        enabledItem = NSMenuItem(title: tr("Вибрация включена"), action: #selector(toggleEnabled), keyEquivalent: "")
+        enabledItem.target = self
+        enabledItem.state = appEnabled ? .on : .off
+        menu.addItem(enabledItem)
+
+        let s = NSMenuItem(title: tr("Настройки…"), action: #selector(openSettings), keyEquivalent: ",")
+        s.target = self
+        menu.addItem(s)
+
+        menu.addItem(.separator())
+        if Bundle.main.bundlePath.contains("/AppTranslocation/") {
+            let w = NSMenuItem(title: tr("⚠︎ Запущено из «Загрузок» — перенесите в «Программы»"), action: nil, keyEquivalent: "")
+            w.isEnabled = false
+            menu.addItem(w)
+        }
+        keysItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        keysItem.isEnabled = false
+        menu.addItem(keysItem)
+        inputMonitoringItem = NSMenuItem(title: tr("Открыть настройки Input Monitoring…"), action: #selector(openInputMonitoring), keyEquivalent: "")
+        inputMonitoringItem.target = self
+        menu.addItem(inputMonitoringItem)
+        let info = [
+            haptics.hasPrivateActuator ? tr("Вибрация: прямой доступ к трекпаду")
+                                       : tr("Вибрация: fallback (только при касании трекпада)"),
+            haptics.hasTouchDetection ? tr("Касание трекпада: определяется") : tr("Касание трекпада: недоступно")
+        ]
+        for t in info {
+            let i = NSMenuItem(title: t, action: nil, keyEquivalent: "")
+            i.isEnabled = false
+            menu.addItem(i)
+        }
+        backlightItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        backlightItem.isEnabled = false
+        menu.addItem(backlightItem)
+        refreshBacklightItem()
+        refreshKeysItem()
+
+        menu.addItem(.separator())
+        updateItem = NSMenuItem(title: "", action: #selector(updateAction), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+        autoUpdateItem = NSMenuItem(title: tr("Обновлять автоматически"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
+        autoUpdateItem.target = self
+        autoUpdateItem.state = autoUpdate ? .on : .off
+        menu.addItem(autoUpdateItem)
+        refreshUpdateItem()
+
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: tr("Выйти"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.delegate = self
+        statusItem.menu = menu
+
+    }
+
     private func refreshKeysItem() {
         let ok = tapRef != nil
-        keysItem.title = ok ? "Клавиши: слежение работает" : "Клавиши: нет доступа Input Monitoring"
+        keysItem.title = ok ? tr("Клавиши: слежение работает") : tr("Клавиши: нет доступа Input Monitoring")
         inputMonitoringItem.isHidden = ok
     }
 
     /// The backlight level changes with ambient light and the brightness keys, so read it each time the menu opens
     private func refreshBacklightItem() {
         if !backlight.isAvailable {
-            backlightItem.title = "Подсветка: недоступна"
+            backlightItem.title = tr("Подсветка: недоступна")
         } else if backlight.isOff {
-            backlightItem.title = "Подсветка: выключена — включите её, чтобы был эффект"
+            backlightItem.title = tr("Подсветка: выключена — включите её, чтобы был эффект")
         } else {
-            backlightItem.title = "Подсветка: работает"
+            backlightItem.title = tr("Подсветка: работает")
         }
     }
 
@@ -1117,16 +1144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshUpdateItem() {
         let v = updater.currentVersion
-        var title = "Проверить обновления…"
+        var title = tr("Проверить обновления…")
         var enabled = true
         switch updater.state {
-        case .idle:               title = "Версия \(v) — проверить обновления…"
-        case .checking:           title = "Проверяю обновления…"; enabled = false
-        case .upToDate:           title = "Версия \(v) — обновлений нет"
-        case .available(let n):   title = "Установить обновление \(n)…"
-        case .working(let n):     title = "Устанавливаю обновление \(n)…"; enabled = false
-        case .failed(let m):      title = "Обновление: \(m) — повторить"
-        case .disabled(let m):    title = "Обновления отключены: \(m)"; enabled = false
+        case .idle:               title = tr("Версия %@ — проверить обновления…", "\(v)")
+        case .checking:           title = tr("Проверяю обновления…"); enabled = false
+        case .upToDate:           title = tr("Версия %@ — обновлений нет", "\(v)")
+        case .available(let n):   title = tr("Установить обновление %@…", "\(n)")
+        case .working(let n):     title = tr("Устанавливаю обновление %@…", "\(n)"); enabled = false
+        case .failed(let m):      title = tr("Обновление: %@ — повторить", "\(m)")
+        case .disabled(let m):    title = tr("Обновления отключены: %@", "\(m)"); enabled = false
         }
         updateItem.title = title
         updateItem.isEnabled = enabled

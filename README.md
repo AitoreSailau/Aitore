@@ -4,9 +4,9 @@
 
 A macOS menu bar app that turns the notch into a music player with karaoke, and makes your MacBook trackpad vibrate while you type.
 
-**[Гид на русском →](docs/GUIDE.md)**
+**[Guide →](docs/GUIDE.en.md)** · **[Гид на русском →](docs/GUIDE.md)**
 
-![Player on the lock screen](docs/lock.jpg)
+![Player on the lock screen](docs/en/lock.jpg)
 
 ## Music
 
@@ -17,7 +17,7 @@ A macOS menu bar app that turns the notch into a music player with karaoke, and 
 - **Lock screen**: the cover and the lyrics while the Mac is locked and music plays. The window takes no input; the password field shows as soon as you touch the mouse or a key
 - **Voice assistant**: "включи альбом …", "play …", "another track". Needs your own Spotify Client ID; an OpenRouter or Anthropic key is optional
 
-![Lyrics](docs/lyrics.jpg)
+![Lyrics](docs/en/lyrics.jpg)
 
 ## Typing and trackpad
 
@@ -28,7 +28,7 @@ A macOS menu bar app that turns the notch into a music player with karaoke, and 
 - **Pinch-to-zoom** – a click every few percent of zoom (and on two-finger double-tap smart zoom)
 - **Three-finger swipe** – a click (or any effect) once the fingers have travelled a few percent of the trackpad, in any direction; works whatever the system does with the gesture (Spaces, full-screen apps, Mission Control). Three, four, or both finger counts, and the threshold are configurable
 - Keyboard backlight goes off instantly on Enter/Space and fades back in smoothly
-- Everything is configurable in **menu bar icon → Настройки…** (effect, strength, pulse count, gap, fade length, backlight, zoom step, per-feature on/off)
+- Everything is configurable in **menu bar icon → Settings…** (effect, strength, pulse count, gap, fade length, backlight, zoom step, per-feature on/off)
 - **Updates itself** – checks GitHub Releases at launch and every 6 hours, installs a newer build and relaunches (switch off with **menu bar icon → update automatically**)
 
 > MacBooks have no vibrating keyboard – the feedback comes from the trackpad's Taptic Engine.
@@ -81,6 +81,10 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 Подробный гид с картинками: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
 Menu bar приложение для Mac: музыкальный плеер у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Aitore → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Aitore.dmg` из Releases, перетащи Aitore в «Программы» и дай доступ Input Monitoring.
+
+## Languages
+
+English and Russian. The app follows the system; change it in **Settings → Language**. Texts are in `Language.swift`; `python3 tools/check-language.py` finds missing translations.
 
 ## Free and open source
 

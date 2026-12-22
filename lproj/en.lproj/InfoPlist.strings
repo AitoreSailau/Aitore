@@ -1,0 +1,4 @@
+NSAppleEventsUsageDescription = "Aitore shows the track from Spotify or Apple Music and controls the playback from the island.";
+NSAudioCaptureUsageDescription = "Aitore listens to the music player so that the equalizer moves with the music.";
+NSMicrophoneUsageDescription = "Aitore listens to a voice command only while you use the microphone button in the island.";
+NSSpeechRecognitionUsageDescription = "Aitore recognizes voice commands for your music, such as “play the album …”, “pause”, “next”.";

@@ -13,7 +13,7 @@ import IOKit.pwr_mgt
 final class LockPrefs: ObservableObject {
     enum Background: Int, CaseIterable {
         case blur, solid, gradient
-        var title: String { ["Размытая обложка", "Сплошной цвет", "Градиент из цветов обложки"][rawValue] }
+        var title: String { [tr("Размытая обложка"), tr("Сплошной цвет"), tr("Градиент из цветов обложки")][rawValue] }
     }
     static let shared = LockPrefs()
     private static let d = UserDefaults.standard
@@ -139,9 +139,9 @@ struct LockView: View {
             .clipShape(RoundedRectangle(cornerRadius: cover * 0.045, style: .continuous))
             .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
             VStack(spacing: 4) {
-                Text(spotify.title.isEmpty ? "Название песни" : spotify.title)
+                Text(spotify.title.isEmpty ? tr("Название песни") : spotify.title)
                     .font(.system(size: 24, weight: .bold)).foregroundColor(.white).lineLimit(1)
-                Text(spotify.artist.isEmpty ? "Исполнитель" : spotify.artist)
+                Text(spotify.artist.isEmpty ? tr("Исполнитель") : spotify.artist)
                     .font(.system(size: 17, weight: .medium)).foregroundColor(.white.opacity(0.7)).lineLimit(1)
             }
             .shadow(color: .black.opacity(0.4), radius: 4)
@@ -153,14 +153,19 @@ struct LockView: View {
     private var clock: some View {
         TimelineView(.everyMinute) { t in
             VStack(spacing: 0) {
-                Text(Self.day.string(from: t.date)).font(.system(size: 20, weight: .semibold))
+                Text(Self.date(t.date)).font(.system(size: 20, weight: .semibold))
                 Text(Self.time.string(from: t.date)).font(.system(size: 76, weight: .bold, design: .rounded))
             }
             .foregroundColor(.white.opacity(0.9))
             .shadow(color: .black.opacity(0.3), radius: 6)
         }
     }
-    private static let day: DateFormatter = { let f = DateFormatter(); f.locale = .current; f.setLocalizedDateFormatFromTemplate("EEEEdMMMM"); return f }()
+    private static let day = DateFormatter()
+    private static func date(_ d: Date) -> String {
+        day.locale = Language.locale
+        day.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return day.string(from: d)
+    }
     private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none; return f }()
 }
 
@@ -385,7 +390,7 @@ final class LockScreen {
     private func keepAwake(_ on: Bool) {
         if on, assertion == 0 {
             IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                        "Караоке на экране блокировки" as CFString, &assertion)
+                                        tr("Караоке на экране блокировки") as CFString, &assertion)
         } else if !on, assertion != 0 {
             IOPMAssertionRelease(assertion)
             assertion = 0
@@ -417,26 +422,26 @@ struct LockPage: View {
                 .frame(width: Self.size.width * Self.scale, height: Self.size.height * Self.scale)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .allowsHitTesting(false)
-            Text("Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Клики и пароль проходят сквозь него.")
+            Text(tr("Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Клики и пароль проходят сквозь него."))
                 .font(.system(size: 11)).foregroundColor(.secondary)
-            Toggle("Показывать на экране блокировки", isOn: $prefs.enabled)
-            Button("Показать на весь экран на 6 секунд", action: tryOut)
+            Toggle(tr("Показывать на экране блокировки"), isOn: $prefs.enabled)
+            Button(tr("Показать на весь экран на 6 секунд"), action: tryOut)
             Divider()
-            row("Фон") {
+            row(tr("Фон")) {
                 Picker("", selection: $prefs.background) { ForEach(LockPrefs.Background.allCases, id: \.self) { Text($0.title).tag($0) } }
                     .labelsHidden().frame(width: 240)
             }
-            row("Затемнение фона") { Slider(value: $prefs.dim, in: 0...0.8).frame(width: 200) }
-            Toggle("Текст песни справа", isOn: $prefs.lyrics)
+            row(tr("Затемнение фона")) { Slider(value: $prefs.dim, in: 0...0.8).frame(width: 200) }
+            Toggle(tr("Текст песни справа"), isOn: $prefs.lyrics)
             if prefs.lyrics {
-                row("Размер текста") { Slider(value: $prefs.fontSize, in: 20...60).frame(width: 200); Text("\(Int(prefs.fontSize)) pt") }
+                row(tr("Размер текста")) { Slider(value: $prefs.fontSize, in: 20...60).frame(width: 200); Text("\(Int(prefs.fontSize)) pt") }
             }
-            Toggle("Часы и дата", isOn: $prefs.clock)
+            Toggle(tr("Часы и дата"), isOn: $prefs.clock)
             Divider()
-            Toggle("Скрывать, когда музыка на паузе", isOn: $prefs.onlyPlaying)
-            Toggle("Показывать место пароля, только когда тронешь мышь или клавиатуру", isOn: $prefs.coverPassword)
-            Toggle("Не гасить экран, пока играет музыка (сильнее расходует батарею)", isOn: $prefs.keepAwake)
-            Button("Вернуть как было") { prefs.reset() }
+            Toggle(tr("Скрывать, когда музыка на паузе"), isOn: $prefs.onlyPlaying)
+            Toggle(tr("Показывать место пароля, только когда тронешь мышь или клавиатуру"), isOn: $prefs.coverPassword)
+            Toggle(tr("Не гасить экран, пока играет музыка (сильнее расходует батарею)"), isOn: $prefs.keepAwake)
+            Button(tr("Вернуть как было")) { prefs.reset() }
         }
         .frame(width: 540, alignment: .leading)
         .onAppear { state.update(spotify.artwork) }
@@ -447,7 +452,7 @@ struct LockPage: View {
         VStack(spacing: 12) {
             Image(systemName: "person.crop.circle.fill").font(.system(size: 58)).foregroundColor(.white.opacity(0.85))
             Capsule().fill(Color.white.opacity(0.25)).frame(width: 190, height: 32)
-                .overlay(Text("Введите пароль").font(.system(size: 13)).foregroundColor(.white.opacity(0.8)))
+                .overlay(Text(tr("Введите пароль")).font(.system(size: 13)).foregroundColor(.white.opacity(0.8)))
         }
     }
 }

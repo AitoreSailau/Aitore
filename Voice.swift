@@ -87,7 +87,7 @@ final class SpotifyAPI {
 
     // Login: browser → Spotify → http://127.0.0.1:43821/callback?code=… → token exchange
     func login() {
-        guard !clientID.isEmpty else { lastError = "сначала вставьте Client ID"; onChange?(); return }
+        guard !clientID.isEmpty else { lastError = tr("сначала вставьте Client ID"); onChange?(); return }
         verifier = Self.random(64)
         state = Self.random(16)
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
@@ -101,7 +101,7 @@ final class SpotifyAPI {
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "scope", value: "playlist-read-private playlist-read-collaborative"),
         ]
-        guard startListener() else { lastError = "порт \(Self.port) занят"; onChange?(); return }
+        guard startListener() else { lastError = tr("порт %@ занят", "\(Self.port)"); onChange?(); return }
         NSWorkspace.shared.open(c.url!)
     }
 
@@ -116,8 +116,8 @@ final class SpotifyAPI {
             conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
                 let req = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 let ok = self?.handleCallback(req) ?? false
-                let body = ok ? "Aitore: вход в Spotify выполнен. Окно можно закрыть."
-                              : "Aitore: не удалось войти в Spotify. Попробуйте ещё раз из настроек."
+                let body = ok ? tr("Aitore: вход в Spotify выполнен. Окно можно закрыть.")
+                              : tr("Aitore: не удалось войти в Spotify. Попробуйте ещё раз из настроек.")
                 let html = "<html><meta charset=utf-8><body style='font:16px -apple-system;padding:40px'>\(body)</body></html>"
                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
                 conn.send(content: resp.data(using: .utf8), completion: .contentProcessed { _ in conn.cancel() })
@@ -141,7 +141,7 @@ final class SpotifyAPI {
         let items = c.queryItems ?? []
         guard items.first(where: { $0.name == "state" })?.value == state,
               let code = items.first(where: { $0.name == "code" })?.value else {
-            lastError = items.first(where: { $0.name == "error" })?.value ?? "вход отменён"
+            lastError = items.first(where: { $0.name == "error" })?.value ?? tr("вход отменён")
             onChange?()
             return false
         }
@@ -163,7 +163,7 @@ final class SpotifyAPI {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard let access = json?["access_token"] as? String else {
-                    self.lastError = (json?["error_description"] as? String) ?? (json?["error"] as? String) ?? "нет связи со Spotify"
+                    self.lastError = (json?["error_description"] as? String) ?? (json?["error"] as? String) ?? tr("нет связи со Spotify")
                     if (json?["error"] as? String) == "invalid_grant" { self.refreshToken = nil }
                     self.onChange?()
                     done(nil); return
@@ -349,7 +349,7 @@ final class SpotifyAPI {
 
     func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
         if kind == .liked {
-            let play = { (id: String) in done("spotify:user:\(id):collection", "Любимые треки") }
+            let play = { (id: String) in done("spotify:user:\(id):collection", tr("Любимые треки")) }
             if let id = userID { play(id); return }
             get("/me", []) { json in
                 guard let id = json?["id"] as? String else { done(nil, nil); return }
@@ -592,7 +592,7 @@ final class ClaudeBrain {
 
     /// OpenRouter keys (sk-or-…) use free models there; other keys go to Anthropic (Claude Haiku 5.5)
     var isOpenRouter: Bool { apiKey?.hasPrefix("sk-or-") ?? false }
-    var providerName: String { isOpenRouter ? "OpenRouter (бесплатная модель)" : "Claude Haiku 5.5" }
+    var providerName: String { isOpenRouter ? tr("OpenRouter (бесплатная модель)") : "Claude Haiku 5.5" }
     /// Free models change over time; OpenRouter tries them in order
     static let freeModels = ["z-ai/glm-5.3:free", "nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"]
 
@@ -604,7 +604,7 @@ final class ClaudeBrain {
         ask(system: Self.system, user: user, schema: Self.schema, maxTokens: 1500, timeout: 15) { out, error in
             guard let out = out, let action = out["action"] as? String else {
                 if error == Self.refused { done(Answer(command: nil, reply: Self.refused), nil) }
-                else { done(nil, error ?? "непонятный ответ ИИ") }
+                else { done(nil, error ?? tr("непонятный ответ ИИ")) }
                 return
             }
             let reply = (out["reply"] as? String) ?? ""
@@ -627,12 +627,12 @@ final class ClaudeBrain {
         }
     }
 
-    static let refused = "Не могу с этим помочь"
+    static let refused = tr("Не могу с этим помочь")
 
     /// One question, one JSON object that follows `schema`. Calls back on the main queue.
     func ask(system: String, user: String, schema: [String: Any], maxTokens: Int, timeout: TimeInterval,
              done: @escaping ([String: Any]?, String?) -> Void) {
-        guard let key = apiKey else { done(nil, "нет API-ключа"); return }
+        guard let key = apiKey else { done(nil, tr("нет API-ключа")); return }
         let openRouter = isOpenRouter
         var req: URLRequest
         let body: [String: Any]
@@ -671,10 +671,10 @@ final class ClaudeBrain {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             DispatchQueue.main.async {
-                if error != nil { done(nil, "нет связи с \(who)"); return }
+                if error != nil { done(nil, tr("нет связи с %@", "\(who)")); return }
                 guard code == 200, let json = json else {
-                    let msg = ((json?["error"] as? [String: Any])?["message"] as? String) ?? "\(who) ответил \(code)"
-                    done(nil, code == 401 ? "неверный API-ключ" : code == 429 ? "лимит бесплатных запросов, попробуйте позже" : msg)
+                    let msg = ((json?["error"] as? [String: Any])?["message"] as? String) ?? tr("%@ ответил %@", "\(who)", "\(code)")
+                    done(nil, code == 401 ? tr("неверный API-ключ") : code == 429 ? tr("лимит бесплатных запросов, попробуйте позже") : msg)
                     return
                 }
                 let text: String?
@@ -688,7 +688,7 @@ final class ClaudeBrain {
                 // Free models sometimes wrap the JSON in prose or ``` fences: take the outermost {...}
                 guard let t = text, let lo = t.firstIndex(of: "{"), let hi = t.lastIndex(of: "}"), lo < hi,
                       let d = String(t[lo...hi]).data(using: .utf8),
-                      let out = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { done(nil, "непонятный ответ \(who)"); return }
+                      let out = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { done(nil, tr("непонятный ответ %@", "\(who)")); return }
                 done(out, nil)
             }
         }.resume()
@@ -741,18 +741,18 @@ final class VoiceAssistant: ObservableObject {
         guard !listening else { return }
         SFSpeechRecognizer.requestAuthorization { auth in
             DispatchQueue.main.async {
-                guard auth == .authorized else { self.show("Нет доступа к распознаванию речи"); return }
+                guard auth == .authorized else { self.show(tr("Нет доступа к распознаванию речи")); return }
                 AVCaptureDevice.requestAccess(for: .audio) { ok in
-                    DispatchQueue.main.async { ok ? self.begin() : self.show("Нет доступа к микрофону") }
+                    DispatchQueue.main.async { ok ? self.begin() : self.show(tr("Нет доступа к микрофону")) }
                 }
             }
         }
     }
 
     private func begin() {
-        let lang = Locale.preferredLanguages.first?.hasPrefix("en") == true ? "en-US" : "ru-RU"
+        let lang = Language.isEnglish ? "en-US" : "ru-RU"
         guard let rec = SFSpeechRecognizer(locale: Locale(identifier: lang)), rec.isAvailable else {
-            show("Распознавание речи недоступно"); return
+            show(tr("Распознавание речи недоступно")); return
         }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
@@ -778,14 +778,14 @@ final class VoiceAssistant: ObservableObject {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            spotify.duck(false); show("Микрофон не найден"); request = nil; return
+            spotify.duck(false); show(tr("Микрофон не найден")); request = nil; return
         }
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self, weak req] buf, _ in
             req?.append(buf)
             self?.measure(buf)
         }
         engine.prepare()
-        do { try engine.start() } catch { show("Микрофон не запускается"); cleanup(); return }
+        do { try engine.start() } catch { show(tr("Микрофон не запускается")); cleanup(); return }
         transcript = ""
         status = ""
         listening = true
@@ -856,12 +856,12 @@ final class VoiceAssistant: ObservableObject {
         }
         let phrase = transcript
         cleanup()
-        guard !phrase.isEmpty else { Self.sound("Funk"); show("Ничего не услышал"); return }
+        guard !phrase.isEmpty else { Self.sound("Funk"); show(tr("Ничего не услышал")); return }
         Self.sound("Pop")                                    // heard you
         self.phrase = phrase
         let brain = ClaudeBrain.shared
         guard brain.isOn else { runLocal(phrase); return }
-        show("Думаю…", keep: true)
+        show(tr("Думаю…"), keep: true)
         let playing = spotify.title.isEmpty ? "" : "\(spotify.title) — \(spotify.artist)"
         brain.interpret(phrase, nowPlaying: playing, earlier: earlier) { [weak self] answer, error in
             guard let self = self else { return }
@@ -871,7 +871,7 @@ final class VoiceAssistant: ObservableObject {
                 return
             }
             if let cmd = a.command { self.run(cmd, reply: a.reply) }
-            else { self.remember("answered: \(a.reply)"); self.show(a.reply.isEmpty ? "Не понял: \(phrase)" : a.reply, seconds: 6) }
+            else { self.remember("answered: \(a.reply)"); self.show(a.reply.isEmpty ? tr("Не понял: %@", "\(phrase)") : a.reply, seconds: 6) }
         }
     }
 
@@ -879,45 +879,45 @@ final class VoiceAssistant: ObservableObject {
         let recent = last.flatMap { Date().timeIntervalSince($0.at) < Self.memoryAge ? $0.what : nil }
         guard let cmd = VoiceCommand.parse(phrase, last: recent) else {
             remember("not understood")
-            Self.sound("Funk"); show(note.map { "Claude: \($0)" } ?? "Не понял: \(phrase)"); return
+            Self.sound("Funk"); show(note.map { "Claude: \($0)" } ?? tr("Не понял: %@", "\(phrase)")); return
         }
         run(cmd)
     }
 
     private func run(_ cmd: VoiceCommand, reply: String? = nil) {
         switch cmd {
-        case .pause: if spotify.playing { spotify.playPause() }; remember("paused"); show(reply ?? "Пауза")
-        case .resume: if !spotify.playing { spotify.playPause() }; remember("resumed"); show(reply ?? "Играю")
-        case .next: spotify.next(); remember("next track"); show(reply ?? "Следующий трек")
-        case .previous: spotify.previous(); remember("previous track"); show(reply ?? "Предыдущий трек")
-        case .like: spotify.like(); remember("liked \(spotify.title)"); show(reply ?? "Лайк")
+        case .pause: if spotify.playing { spotify.playPause() }; remember("paused"); show(reply ?? tr("Пауза"))
+        case .resume: if !spotify.playing { spotify.playPause() }; remember("resumed"); show(reply ?? tr("Играю"))
+        case .next: spotify.next(); remember("next track"); show(reply ?? tr("Следующий трек"))
+        case .previous: spotify.previous(); remember("previous track"); show(reply ?? tr("Предыдущий трек"))
+        case .like: spotify.like(); remember("liked \(spotify.title)"); show(reply ?? tr("Лайк"))
         case .another(let scope):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
-                show("Войдите в Spotify: Настройки → Голос"); return
+                show(tr("Войдите в Spotify: Настройки → Голос")); return
             }
             guard spotify.currentURI.hasPrefix("spotify:track:") else {
-                Self.sound("Funk"); show(spotify.hasTrack ? "Это пока работает только со Spotify" : "Сначала включите какой-нибудь трек"); return
+                Self.sound("Funk"); show(spotify.hasTrack ? tr("Это пока работает только со Spotify") : tr("Сначала включите какой-нибудь трек")); return
             }
-            show(scope == .album ? "Ищу другой трек из альбома…" : "Ищу другой трек…", keep: true)
+            show(scope == .album ? tr("Ищу другой трек из альбома…") : tr("Ищу другой трек…"), keep: true)
             api.another(than: spotify.currentURI, scope: scope) { [weak self] uri, name in
                 guard let self = self else { return }
-                guard let uri = uri else { Self.sound("Funk"); self.show("Не нашёл другого трека"); return }
+                guard let uri = uri else { Self.sound("Funk"); self.show(tr("Не нашёл другого трека")); return }
                 self.spotify.play(uri: uri)
                 self.remember("played another track: \(name ?? "")")
-                self.show("Включаю " + (name ?? "другой трек"), seconds: 4)
+                self.show(tr("Включаю ") + (name ?? tr("другой трек")), seconds: 4)
             }
         case .play(let kind, let q, let mine, let own):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
-                show("Войдите в Spotify: Настройки → Голос"); return
+                show(tr("Войдите в Spotify: Настройки → Голос")); return
             }
-            show("Ищу: \(q)…", keep: true)
+            show(tr("Ищу: %@…", "\(q)"), keep: true)
             api.find(kind, q, mine: mine, own: own) { [weak self] uri, name in
                 guard let self = self else { return }
                 guard let uri = uri else {
                     self.remember("found nothing for \(kind.rawValue) \"\(q)\"")
-                    Self.sound("Funk"); self.show("Не нашёл: \(q)"); return
+                    Self.sound("Funk"); self.show(tr("Не нашёл: %@", "\(q)")); return
                 }
                 self.spotify.play(uri: uri)
                 // A bare name may have turned out to be an artist or an own playlist
@@ -926,15 +926,15 @@ final class VoiceAssistant: ObservableObject {
                 self.remember("played \(found.rawValue) \"\(name ?? q)\"")
                 let what: String
                 switch found {
-                case .album: what = "альбом"
-                case .playlist: what = "плейлист"
-                case .artist: what = "артиста"
+                case .album: what = tr("альбом")
+                case .playlist: what = tr("плейлист")
+                case .artist: what = tr("артиста")
                 case .track, .liked: what = ""
                 }
                 if let r = reply, !r.isEmpty, let n = name {
                     self.show(r + " · " + n, seconds: 5)
                 } else {
-                    self.show(("Включаю " + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
+                    self.show((tr("Включаю ") + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
                 }
             }
         }

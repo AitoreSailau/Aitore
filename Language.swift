@@ -1,0 +1,168 @@
+import Foundation
+
+// MARK: - Language of the interface
+//
+// The texts are written in Russian where they are used; `tr` gives the English one when the app is in
+// English. "%@" stands for a value. A text without a translation shows up in Russian (tools/check-language.py
+// finds those).
+
+enum Language: Int, CaseIterable {
+    case system, russian, english
+
+    static var chosen = Language(rawValue: UserDefaults.standard.integer(forKey: "appLanguage")) ?? .system {
+        didSet { UserDefaults.standard.set(chosen.rawValue, forKey: "appLanguage") }
+    }
+
+    /// Languages of the system for which Russian serves better than English
+    private static let russianSpeaking = ["ru", "kk", "be", "ky", "uz", "tg", "tk", "tt", "ba"]
+
+    static var isEnglish: Bool {
+        switch chosen {
+        case .russian: return false
+        case .english: return true
+        case .system:
+            let first = Locale.preferredLanguages.first?.split(separator: "-").first.map(String.init) ?? "en"
+            return !russianSpeaking.contains(first)
+        }
+    }
+
+    static var locale: Locale { Locale(identifier: isEnglish ? "en_US" : "ru_RU") }
+
+    var title: String {
+        switch self {
+        case .system: return tr("Как в системе")
+        case .russian: return "Русский"
+        case .english: return "English"
+        }
+    }
+}
+
+func tr(_ russian: String, _ values: String...) -> String {
+    var s = Language.isEnglish ? english[russian] ?? russian : russian
+    for v in values { if let r = s.range(of: "%@") { s.replaceSubrange(r, with: v) } }
+    return s
+}
+
+private let english: [String: String] = [
+    // Language
+    "Как в системе": "Same as the system",
+    "Язык приложения": "App language",
+    "Голосовые команды тоже распознаются на выбранном языке.": "Voice commands are recognized in the chosen language too.",
+    "Версия %@": "Version %@",
+
+    // Sections
+    "Aitore — Настройки": "Aitore — Settings",
+    "Вибрация": "Haptics", "Enter и пробел": "Enter and Space", "Клавиши": "Keys", "Трекпад": "Trackpad", "Свайп": "Swipe",
+    "Музыка": "Music", "Островок": "Island", "Текст песни": "Lyrics", "Темы караоке": "Lyrics themes",
+    "Экран блокировки": "Lock screen", "Голос": "Voice", "Поддержать": "Support",
+
+    // Haptics
+    "Нет": "None", "Одиночный клик": "Single click", "Серия быстрых": "Quick series", "Длинная затухающая": "Long, fading",
+    "Проверить": "Test", "Эффект": "Effect", "Сила": "Strength",
+    "Подсветка: гаснет и плавно загорается": "Backlight: goes off, then fades back in",
+    "Серия: число вибраций": "Series: pulses", "Серия: пауза": "Series: pause", "Затухающая: длительность": "Fading: length", " мс": " ms",
+    "Пробел": "Space", "Подсветка": "Backlight", "Остальные клавиши": "Other keys", "Время плавного возврата": "Fade-in time",
+    "Не вибрировать во время печати (ладони)": "Not while typing (resting palms)",
+    "Касание трекпада": "Trackpad touch", "Вибрация в момент, когда палец касается трекпада": "A click the moment a finger touches the trackpad",
+    "Зум": "Zoom", "Щелчки при увеличении щипком (и двойном касании двумя пальцами)": "Clicks while pinching (and on a two-finger double tap)",
+    "Щелчок каждые": "A click every", "3 пальца": "3 fingers", "4 пальца": "4 fingers", "3 или 4 пальца": "3 or 4 fingers",
+    "Свайп несколькими пальцами": "Multi-finger swipe", "Вибрация, когда вы проводите пальцами по трекпаду": "Haptics when you swipe across the trackpad",
+    "Сколько пальцев": "Fingers", "Порог движения": "Distance needed",
+
+    // Island
+    "Показывать островок у выреза экрана": "Show the island around the notch", "Вернуть как было": "Reset",
+    "Показывает, что сейчас играет. Наведите мышь — откроется плеер.": "Shows what is playing. Point at it to open the player.",
+    "Эквалайзер": "Equalizer", "Плавность": "Smoothness",
+    "По звуку (захват звука, ~1–2 % CPU)": "Real sound (audio capture, ~1–2% CPU)", "Анимация (экономно, без захвата звука)": "Animation (saves power, no capture)", "Выключен": "Off",
+    "Слушает только плеер, а не все звуки Mac. На паузе захват полностью выключен.\n«По звуку» попросит доступ «Запись звука системы».":
+        "Listens to the player only, not to every sound. On pause the capture is fully off.\n“Real sound” asks for “System Audio Recording” access.",
+    "Откуда брать музыку": "Where the music comes from", "Другие плееры: Яндекс Музыка, Tidal, Deezer…": "Other players: Yandex Music, Tidal, Deezer…", "Музыка в браузере": "Music in the browser",
+    "Если играет несколько, показывается тот, что включили последним. Видео, звонки\nи подкасты не показываются. В браузере музыка узнаётся по артисту и альбому.":
+        "If several play, the one started last is shown. Videos, calls and podcasts are not.\nIn a browser, music is recognized by its artist and album.",
+    "Цвета из обложки": "Colors from the cover", "Полоски эквалайзера": "Equalizer bars", "Один цвет": "One color", "Свой у каждой полоски": "One for each bar", "Градиент": "Gradient",
+    "Цвета полосок переливаются": "Bar colors flow", "Градиент на кнопках, ползунке и фоне текста песни": "Gradient on buttons, slider and lyrics background", "Скорость перелива": "Flow speed",
+    "Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется.": "If the cover has one color, its shades are used. Nothing moves on pause.",
+    "Свёрнутый": "Collapsed", "Раскрытый": "Expanded", "Ширина по бокам выреза": "Width beside the notch", "Высота ниже выреза": "Height below the notch", "Ширина": "Width", "Высота": "Height",
+    "Пример наверху меняется сразу. Если кнопки не помещаются, островок сам станет шире.": "The example above changes at once. If the buttons don't fit, the island gets wider.",
+    "Кнопки": "Buttons", "Размер кнопок": "Button size", "Слева": "Left", "Справа": "Right", "Скрыта": "Hidden",
+    "Лайк": "Like", "Текст песни (TT)": "Lyrics (TT)", "Микрофон": "Microphone", "Перемешать": "Shuffle", "Повтор": "Repeat",
+    "Слушаю…": "Listening…", "Название песни": "Song title", "Исполнитель": "Artist", "Голосовая команда: «включи альбом …»": "Voice command: “play the album …”", "Открыть в %@": "Open in %@",
+
+    // Lyrics
+    "По левому краю": "Left", "По центру": "Centered", "Показать / скрыть окно": "Show / hide the window", "Окно с текстом песни": "Lyrics window",
+    "Открывается кнопкой TT в островке. Тяните за край или угол, чтобы изменить\nразмер окна, и за текст, чтобы его передвинуть. Щипок на трекпаде меняет размер букв.":
+        "Opens with the TT button in the island. Drag an edge or a corner to resize the window,\ndrag the text to move it. Pinch on the trackpad to change the text size.",
+    "Размер текста": "Text size", "Непрозрачность фона": "Background opacity",
+    "0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки.": "0% means no background, only the glowing text. Point at the text\nto see the frame and the buttons.",
+    "Свечение строки": "Line glow", "Скругление углов": "Corner radius", "Выравнивание": "Alignment", "Текущая строка в цвет обложки": "Current line in the cover color",
+    "Разноцветные строки, если обложка разноцветная": "Multicolored lines for multicolored covers", "Держать поверх всех окон": "Keep above other windows",
+    "Караоке": "Karaoke", "Сдвиг строк": "Line offset",
+    "Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней.": "If lines light up late, move it right; if early, left.\nClick a line to jump to it in the song.",
+    "Так выглядят прошлые строки": "Past lines look like this", "Эту строку сейчас поют": "This line is being sung", "Эта будет следующей": "This one comes next", "И ещё одна за ней": "And one more after it",
+    "Закрыть": "Close", "Ищу текст…": "Looking for lyrics…", "Текст этой песни не найден": "No lyrics found for this song", "Нет связи с LRCLIB": "Can't reach LRCLIB", "Ничего не играет": "Nothing is playing",
+
+    // Themes
+    "Падают": "Fall", "Поднимаются": "Rise", "Парят": "Drift", "Над текстом": "Above the text", "Под текстом": "Behind the text",
+    "На буквах": "On the letters", "Под строкой": "Below the line", "И там и там": "Both", "Новая тема": "New theme", "Новый год": "New Year",
+    "Нужен API-ключ: раздел «Голос» → «Умный помощник».": "An API key is needed: Voice → Smart assistant.", "Придумываю тему…": "Creating the theme…", "Меняю тему…": "Changing the theme…",
+    "Не получилось: %@": "That didn't work: %@", "нет ответа": "no answer", "Готово, тема изменена.": "Done, the theme has changed.", "Готово. Допишите слова, по которым узнавать песни.": "Done. Now add words that tell its songs.", "Готово.": "Done.",
+    "Темы украшают окно с текстом для подходящих песен. Опишите тему словами, ИИ её соберёт.": "Themes decorate the lyrics of matching songs. Describe one in words and the AI builds it.",
+    "Например: для грустных песен дождь под текстом и синее свечение": "For example: rain behind the text and a blue glow for sad songs",
+    "Создать тему": "Create a theme", "Изменить «%@»": "Change “%@”", "Отменить": "Undo", "для всех песен": "for every song", "слов: %@": "words: %@", "Удалить тему": "Delete the theme", "Вернуть новогоднюю тему": "Bring back the New Year theme",
+    "Сохранить": "Save", "Сохранено ✓": "Saved ✓", "Изменения сохраняются и сами": "Changes are also saved by themselves", "Название": "Name", "Что летает": "What flies",
+    "Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.": "Emoji with spaces between; * is a soft snowflake. Empty: nothing flies.",
+    "Движение": "Motion", "Количество": "Amount", "Скорость": "Speed", "Размер": "Size", "Снег на тексте": "Snow on the text", "Сугроб внизу": "Snowdrift below", "Шапки на буквах": "Hats on letters",
+    "Новогодние": "Santa hats", "Свой эмодзи": "Your own emoji", "Сколько букв": "How many letters", "По углам": "In the corners", "ничего": "nothing", "Убрать": "Remove", "Для всех песен": "For every song", "Слова песен": "Song words",
+    "Тема включится, если слово есть в названии, альбоме или имени артиста либо часто встречается в тексте.": "The theme shows when a word is in the title, album or artist, or comes up often in the lyrics.",
+
+    // Lock screen
+    "Размытая обложка": "Blurred cover", "Сплошной цвет": "Solid color", "Градиент из цветов обложки": "Gradient of the cover colors", "Караоке на экране блокировки": "Lyrics on the lock screen",
+    "Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Клики и пароль проходят сквозь него.": "Appears by itself when the Mac is locked (⌃⌘Q) and music plays. Clicks and your password pass through it.",
+    "Показывать на экране блокировки": "Show on the lock screen", "Показать на весь экран на 6 секунд": "Show full screen for 6 seconds", "Фон": "Background", "Затемнение фона": "Background dimming",
+    "Текст песни справа": "Lyrics on the right", "Часы и дата": "Clock and date", "Скрывать, когда музыка на паузе": "Hide when the music is paused",
+    "Показывать место пароля, только когда тронешь мышь или клавиатуру": "Show the password area only when you touch the mouse or keyboard",
+    "Не гасить экран, пока играет музыка (сильнее расходует батарею)": "Keep the display on while music plays (uses more battery)", "Введите пароль": "Enter Password",
+
+    // Voice
+    "Client ID из Spotify Developer": "Client ID from Spotify Developer", "Spotify: вход выполнен ✓": "Spotify: logged in ✓", "Выйти": "Quit", "Выйти из Spotify": "Log out", "Spotify: не подключён": "Spotify: not connected", "Войти в Spotify…": "Log in to Spotify…",
+    "Умный помощник (по желанию)": "Smart assistant (optional)", "ключ сохранён — вставьте новый, чтобы заменить": "key saved; paste a new one to replace it", "sk-or-… или sk-ant-…": "sk-or-… or sk-ant-…",
+    "%@: включён ✓": "%@: on ✓", "Выключен (работает простой разбор фраз)": "Off (simple commands still work)",
+    "Это не ключ: он начинается с sk-or- или sk-ant-. Скопируйте его целиком": "Not a key: it starts with sk-or- or sk-ant-. Copy all of it", "Вставить": "Paste", "Удалить ключ": "Remove the key", "API-ключ": "API key",
+    "Кнопка с микрофоном в островке. Скажите: «включи альбом Master of Puppets»,\n«поставь плейлист для учёбы», «включи артиста Metric», «пауза», «дальше».":
+        "The microphone button in the island. Say “play the album Master of Puppets”,\n“play a playlist for studying”, “play the artist Metric”, “pause”, “next”.",
+    "Речь распознаёт macOS. Spotify нужен только для поиска — один раз:": "macOS recognizes the speech. Spotify is needed for searching; set it up once:",
+    "1. Откройте developer.spotify.com → Dashboard → Create app.\n2. В Redirect URIs добавьте адрес ниже, отметьте Web API, сохраните.\n3. Скопируйте Client ID сюда и нажмите «Войти в Spotify».":
+        "1. Open developer.spotify.com → Dashboard → Create app.\n2. Add the address below to Redirect URIs, tick Web API, save.\n3. Copy the Client ID here and click “Log in to Spotify”.",
+    "С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?»), помнит последние команды и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5.\nКлюч хранится в связке ключей macOS.":
+        "With an AI key it understands free requests (“play something upbeat”,\n“what is this song?”), remembers recent commands and answers in text.\nFree: an OpenRouter key (openrouter.ai → Keys), free models with limits.\nPaid: an Anthropic key (platform.claude.com), Claude Haiku 5.5.\nThe key is kept in the macOS keychain.",
+    "сначала вставьте Client ID": "paste the Client ID first", "порт %@ занят": "port %@ is in use", "Aitore: вход в Spotify выполнен. Окно можно закрыть.": "Aitore: logged in to Spotify. You can close this window.",
+    "Aitore: не удалось войти в Spotify. Попробуйте ещё раз из настроек.": "Aitore: could not log in to Spotify. Try again from the settings.", "вход отменён": "login cancelled", "нет связи со Spotify": "can't reach Spotify",
+    "Любимые треки": "Liked Songs", "OpenRouter (бесплатная модель)": "OpenRouter (free model)", "непонятный ответ ИИ": "unclear answer from the AI", "Не могу с этим помочь": "I can't help with that", "нет API-ключа": "no API key",
+    "нет связи с %@": "can't reach %@", "%@ ответил %@": "%@ answered %@", "неверный API-ключ": "wrong API key", "лимит бесплатных запросов, попробуйте позже": "free request limit reached, try later", "непонятный ответ %@": "unclear answer from %@",
+    "Нет доступа к распознаванию речи": "No access to speech recognition", "Нет доступа к микрофону": "No access to the microphone", "Распознавание речи недоступно": "Speech recognition is unavailable",
+    "Микрофон не найден": "No microphone found", "Микрофон не запускается": "The microphone doesn't start", "Ничего не услышал": "I didn't hear anything", "Думаю…": "Thinking…", "Не понял: %@": "I didn't get: %@",
+    "Пауза": "Paused", "Играю": "Playing", "Следующий трек": "Next track", "Предыдущий трек": "Previous track", "Войдите в Spotify: Настройки → Голос": "Log in to Spotify: Settings → Voice",
+    "Это пока работает только со Spotify": "This works only with Spotify for now", "Сначала включите какой-нибудь трек": "Play a track first", "Ищу другой трек из альбома…": "Looking for another track from the album…", "Ищу другой трек…": "Looking for another track…",
+    "Не нашёл другого трека": "No other track found", "Включаю ": "Playing ", "другой трек": "another track", "Ищу: %@…": "Searching: %@…", "Не нашёл: %@": "Not found: %@", "альбом": "the album", "плейлист": "the playlist", "артиста": "the artist",
+
+    // Support
+    "QR-код: ": "QR code: ", "Скопировано ✓": "Copied ✓", "Скопировать": "Copy", "Открыть": "Open",
+    "Aitore бесплатный, и все функции открыты сразу. Если он вам нравится, можно поддержать его развитие. Спасибо!": "Aitore is free, with every feature included. If you like it, you can support its development. Thank you!",
+    "Банковской картой.\nСумма любая.": "By bank card.\nAny amount.", "TON или USDT, только в сети TON.\nПеревод из другой сети потеряется.": "TON or USDT, on the TON network only.\nTransfers from other networks are lost.",
+
+    // Menus
+    "Правка": "Edit", "Вырезать": "Cut", "Выбрать всё": "Select All", "Окно": "Window", "Вибрация включена": "Haptics on", "Настройки…": "Settings…",
+    "⚠︎ Запущено из «Загрузок» — перенесите в «Программы»": "⚠︎ Running from Downloads: move it to Applications", "Открыть настройки Input Monitoring…": "Open Input Monitoring settings…",
+    "Вибрация: прямой доступ к трекпаду": "Haptics: direct trackpad access", "Вибрация: fallback (только при касании трекпада)": "Haptics: fallback (only while touching the trackpad)",
+    "Касание трекпада: определяется": "Trackpad touch: detected", "Касание трекпада: недоступно": "Trackpad touch: unavailable", "Обновлять автоматически": "Update automatically",
+    "Клавиши: слежение работает": "Keys: working", "Клавиши: нет доступа Input Monitoring": "Keys: no Input Monitoring access",
+    "Подсветка: недоступна": "Backlight: unavailable", "Подсветка: выключена — включите её, чтобы был эффект": "Backlight: off. Turn it on to see the effect", "Подсветка: работает": "Backlight: working",
+    "Проверить обновления…": "Check for updates…", "Версия %@ — проверить обновления…": "Version %@: check for updates…", "Проверяю обновления…": "Checking for updates…", "Версия %@ — обновлений нет": "Version %@: up to date",
+    "Установить обновление %@…": "Install update %@…", "Устанавливаю обновление %@…": "Installing update %@…", "Обновление: %@ — повторить": "Update: %@. Try again", "Обновления отключены: %@": "Updates are off: %@",
+
+    // Updater
+    "нет связи с GitHub": "can't reach GitHub", "GitHub ответил %@": "GitHub answered %@", "не удалось установить %@ автоматически": "%@ could not be installed automatically", "не удалось скачать обновление": "the update could not be downloaded",
+    "не удалось сохранить обновление": "the update could not be saved", "архив не распаковывается": "the archive can't be unpacked", "в архиве нет приложения": "there is no app in the archive", "в архиве другое приложение": "the archive holds another app",
+    "версия в архиве (%@) не новее текущей": "the version in the archive (%@) is not newer", "подпись обновления не совпадает с подписью приложения": "the update is signed by someone else", "не удалось запустить установку": "the installation could not be started",
+    "приложение запущено не из .app": "not running from an .app", "перенесите приложение в «Программы» и откройте заново": "move the app to Applications and open it again", "нет прав на запись в %@": "no permission to write to %@", "сборка без постоянной подписи": "a build without a permanent signature",
+]
