@@ -438,12 +438,13 @@ struct ParticlesView: NSViewRepresentable {
 /// The emoji standing in the corners; several in one corner stand side by side
 struct DecorationsView: View {
     let theme: LyricsTheme
+    var scale: CGFloat = 1
     var body: some View {
         ZStack {
             ForEach(LyricsTheme.Corner.allCases, id: \.self) { corner in
                 HStack(alignment: .bottom, spacing: 2) {
                     ForEach(Array(theme.decorations.filter { $0.corner == corner }.enumerated()), id: \.offset) { _, d in
-                        Text(d.emoji).font(.system(size: d.size))
+                        Text(d.emoji).font(.system(size: d.size * scale))
                     }
                 }
                 .padding(8)

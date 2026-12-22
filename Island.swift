@@ -714,6 +714,7 @@ final class IslandModel: ObservableObject {
     let spotify = Spotify()
     lazy var lyricsWindow = LyricsWindow(spotify: spotify)
     lazy var voice = VoiceAssistant(spotify: spotify)
+    lazy var lockScreen = LockScreen(spotify: spotify)
     @Published var expanded = false
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
     private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
@@ -1259,6 +1260,7 @@ final class IslandController {
     }
 
     init() {
+        _ = model.lockScreen        // waits for the Mac to be locked
         // Show/hide with Spotify and restart the analyser when playback starts or stops
         bag.append(model.spotify.objectWillChange.sink { [weak self] in
             DispatchQueue.main.async { self?.syncVisibility() }

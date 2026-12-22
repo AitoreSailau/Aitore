@@ -870,6 +870,12 @@ final class SettingsWindow {
         }
         let themesPage = page(themeViews)
 
+        var lockViews: [NSView] = []
+        if let isl = island {
+            lockViews = [NSHostingView(rootView: LockPage(spotify: isl.model.spotify) { isl.model.lockScreen.tryOut() })]
+        }
+        let lockPage = page(lockViews)
+
         let split = SettingsSplitView(sections: [
             .group("Вибрация"),
             .init(title: "Enter и пробел", symbol: "return", page: keys.view),
@@ -880,6 +886,7 @@ final class SettingsWindow {
             .init(title: "Островок", symbol: "music.note", page: music.view),
             .init(title: "Текст песни", symbol: "text.quote", page: lyricsPage.view),
             .init(title: "Темы караоке", symbol: "sparkles", page: themesPage.view),
+            .init(title: "Экран блокировки", symbol: "lock.fill", page: lockPage.view),
             .init(title: "Голос", symbol: "mic", page: voicePage.view),
         ], selected: selected)
         split.onSelect = { [weak self] in self?.selected = $0 }
@@ -887,7 +894,7 @@ final class SettingsWindow {
         // Keep the size the user chose when the pages are rebuilt
         let size = window.contentView is SettingsSplitView ? window.contentRect(forFrameRect: window.frame).size : nil
         let w = SettingsSplitView.sidebarWidth + 24
-            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, voicePage].map { $0.size.width }.max() ?? 540)
+            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, lockPage, voicePage].map { $0.size.width }.max() ?? 540)
         window.contentView = split
         window.contentMinSize = NSSize(width: w, height: 420)
         window.setContentSize(size ?? NSSize(width: w, height: 680))
