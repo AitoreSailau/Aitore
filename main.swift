@@ -628,9 +628,32 @@ final class SettingsWindow {
             labelRow("Порог движения", slider(3, 30, swipeThresholdPct, unit: " %") { swipeThresholdPct = $0 })
         ])
 
+        // Tab 5: music island
+        let ih = NSTextField(labelWithString: "Музыкальный островок")
+        ih.font = NSFont.boldSystemFont(ofSize: 14)
+        let islandOn = NSButton(checkboxWithTitle: "Показывать островок у выреза экрана", target: nil, action: nil)
+        islandOn.state = islandEnabled ? .on : .off
+        bind(islandOn) { island?.setEnabled(islandOn.state == .on) }
+        let eq = NSPopUpButton(frame: .zero, pullsDown: false)
+        eq.addItems(withTitles: EqMode.allCases.map { $0.title })
+        eq.selectItem(at: eqMode.rawValue)
+        bind(eq) {
+            eqMode = EqMode(rawValue: eq.indexOfSelectedItem) ?? .audio
+            island?.model.update()
+        }
+        let music = page([
+            vstack([
+                ih,
+                note("Показывает, что играет в Spotify. Наведите мышь — откроется плеер."),
+                islandOn,
+                labelRow("Эквалайзер", eq),
+                note("На паузе и при закрытом Spotify захват звука полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+            ])
+        ])
+
         let tabView = NSTabView()
         let pages: [(String, (view: NSView, size: NSSize))] = [
-            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe)
+            ("Enter и пробел", keys), ("Клавиши", others), ("Трекпад", pad), ("Свайп", swipe), ("Островок", music)
         ]
         for (title, p) in pages {
             let item = NSTabViewItem(identifier: title)
@@ -730,6 +753,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Pinch-to-zoom events from every app (gesture events don't need Input Monitoring)
         zoomMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.magnify, .smartMagnify]) { handleZoom($0) }
+
+        island = IslandController()
 
         startTap()
         refreshKeysItem()

@@ -1,0 +1,809 @@
+import Cocoa
+import SwiftUI
+import CoreAudio
+import Accelerate
+
+// MARK: - Music island
+//
+// A black "island" around the camera notch that shows what Spotify is playing, with a spectrum
+// analyser of the real audio. Hovering expands it into a player: seek, previous/next, play/pause,
+// repeat, shuffle and like.
+//
+// Battery: nothing polls. Track changes come from Spotify's own distributed notification, the
+// position is interpolated locally, and the audio tap + FFT run only while Spotify is playing.
+
+var islandEnabled: Bool = UserDefaults.standard.object(forKey: "islandEnabled") as? Bool ?? true {
+    didSet { UserDefaults.standard.set(islandEnabled, forKey: "islandEnabled") }
+}
+
+/// What the equalizer bars show
+enum EqMode: Int, CaseIterable {
+    case audio, animation, off
+    var title: String {
+        switch self {
+        case .audio: return "По звуку (захват звука, ~1–2 % CPU)"
+        case .animation: return "Анимация (экономно, без захвата звука)"
+        case .off: return "Выключен"
+        }
+    }
+}
+var eqMode: EqMode = EqMode(rawValue: UserDefaults.standard.object(forKey: "eqMode") as? Int ?? 0) ?? .audio {
+    didSet { UserDefaults.standard.set(eqMode.rawValue, forKey: "eqMode") }
+}
+
+/// The island, once the app has started
+var island: IslandController?
+
+// MARK: Spotify (AppleScript + distributed notifications)
+
+final class Spotify: ObservableObject {
+    static let bundleID = "com.spotify.client"
+
+    @Published private(set) var running = false
+    @Published private(set) var playing = false
+    @Published private(set) var title = ""
+    @Published private(set) var artist = ""
+    @Published private(set) var duration: Double = 0      // seconds
+    @Published private(set) var artwork: NSImage?
+    @Published private(set) var repeating = false
+    @Published private(set) var shuffling = false
+    @Published private(set) var likedPressed = false      // Spotify does not report likes: only what we pressed for this track
+
+    private var trackID = ""
+    private var artworkURL = ""
+    private var position: Double = 0
+    private var positionStamp = Date()
+    private var scripts: [String: NSAppleScript] = [:]
+
+    var hasTrack: Bool { running && !title.isEmpty }
+
+    /// Playback position now, interpolated since Spotify last told us
+    var currentPosition: Double {
+        guard playing else { return position }
+        return min(position + Date().timeIntervalSince(positionStamp), max(duration, 0))
+    }
+
+    init() {
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+        ) { [weak self] n in self?.handle(n.userInfo ?? [:]) }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            guard Spotify.isSpotify(n) else { return }
+            self?.running = true
+        }
+        ws.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            guard Spotify.isSpotify(n) else { return }
+            self?.clear()
+        }
+        running = Spotify.app != nil
+        if running { refresh() }
+    }
+
+    private static var app: NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+    }
+
+    private static func isSpotify(_ n: Notification) -> Bool {
+        (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier == bundleID
+    }
+
+    private func clear() {
+        running = false; playing = false; title = ""; artist = ""; duration = 0
+        artwork = nil; trackID = ""; artworkURL = ""; position = 0
+    }
+
+    private func handle(_ info: [AnyHashable: Any]) {
+        running = true
+        let state = info["Player State"] as? String ?? ""
+        if state == "Stopped" { playing = false; title = ""; return }
+        playing = state == "Playing"
+        if let p = info["Playback Position"] as? Double { position = p; positionStamp = Date() }
+        let id = info["Track ID"] as? String ?? ""
+        if id != trackID {
+            // New track: the notification has no artwork URL, repeat or shuffle, so ask once
+            refresh()
+        } else {
+            if let n = info["Name"] as? String { title = n }
+            if let a = info["Artist"] as? String { artist = a }
+        }
+    }
+
+    /// One AppleScript round trip for the whole state. Never called while Spotify is closed:
+    /// `tell application "Spotify"` would launch it.
+    func refresh() {
+        guard Spotify.app != nil else { clear(); return }
+        let src = """
+        tell application "Spotify"
+          set s to player state as string
+          if s is "stopped" then return s
+          set t to current track
+          return s & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (id of t) & linefeed & ¬
+            ((duration of t) as string) & linefeed & ((player position) as string) & linefeed & ¬
+            (repeating as string) & linefeed & (shuffling as string) & linefeed & (artwork url of t)
+        end tell
+        """
+        guard let out = run(src) else { return }
+        let f = out.components(separatedBy: "\n")
+        running = true
+        guard f.count >= 9 else { playing = false; title = ""; return }
+        func num(_ s: String) -> Double { Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
+        playing = f[0] == "playing"
+        title = f[1]; artist = f[2]
+        if f[3] != trackID { likedPressed = false }
+        trackID = f[3]
+        duration = num(f[4]) / 1000
+        position = num(f[5]); positionStamp = Date()
+        repeating = f[6] == "true"
+        shuffling = f[7] == "true"
+        loadArtwork(f[8])
+    }
+
+    private func loadArtwork(_ url: String) {
+        guard url != artworkURL else { return }
+        artworkURL = url
+        guard let u = URL(string: url), u.scheme == "https" else { artwork = nil; return }
+        URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
+            let img = data.flatMap { NSImage(data: $0) }
+            DispatchQueue.main.async {
+                guard let self = self, self.artworkURL == url else { return }
+                self.artwork = img
+            }
+        }.resume()
+    }
+
+    @discardableResult
+    private func run(_ source: String) -> String? {
+        guard Spotify.app != nil else { return nil }
+        let script = scripts[source] ?? NSAppleScript(source: source)
+        scripts[source] = script
+        var err: NSDictionary?
+        let r = script?.executeAndReturnError(&err)
+        if err != nil { return nil }
+        return r?.stringValue ?? ""
+    }
+
+    private func command(_ cmd: String) { run("tell application \"Spotify\" to \(cmd)") }
+
+    func playPause() {
+        command("playpause")
+        playing.toggle()
+        position = currentPosition; positionStamp = Date()
+    }
+    func next() { command("next track") }
+    func previous() { command("previous track") }
+
+    func seek(_ seconds: Double) {
+        let s = max(0, min(seconds, duration))
+        command(String(format: "set player position to %.2f", locale: Locale(identifier: "en_US_POSIX"), s))
+        position = s; positionStamp = Date()
+    }
+
+    func toggleRepeat() {
+        command("set repeating to \(!repeating)")
+        repeating.toggle()
+    }
+
+    func toggleShuffle() {
+        command("set shuffling to \(!shuffling)")
+        shuffling.toggle()
+    }
+
+    /// Spotify's AppleScript has no "like", so send its own shortcut (⌥⇧B) to the app
+    func like() {
+        guard let pid = Spotify.app?.processIdentifier else { return }
+        let src = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: 11, keyDown: down) else { continue }  // B
+            e.flags = [.maskAlternate, .maskShift]
+            e.postToPid(pid)
+        }
+        likedPressed.toggle()
+    }
+}
+
+// MARK: Spectrum of Spotify's audio (Core Audio process tap, macOS 14.2+)
+
+private func audioProp<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ initial: T) -> T? {
+    var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var size = UInt32(MemoryLayout<T>.size)
+    var value = initial
+    return AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &value) == noErr ? value : nil
+}
+
+private func audioString(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {
+    var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var ref: Unmanaged<CFString>?
+    guard AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &ref) == noErr, let r = ref else { return nil }
+    return r.takeRetainedValue() as String
+}
+
+final class Spectrum {
+    static let bands = 12
+    /// Called on the main thread, at most 30 times a second, with `bands` values in 0...1
+    var onLevels: (([Float]) -> Void)?
+    private(set) var running = false
+
+    private let queue = DispatchQueue(label: "sabina.spectrum", qos: .userInitiated)
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var aggID = AudioObjectID(kAudioObjectUnknown)
+    private var procID: AudioDeviceIOProcID?
+    private var sampleRate: Float = 48000
+
+    // FFT state (touched only on `queue`)
+    private let n = 1024
+    private let log2n = vDSP_Length(10)
+    private var fft: FFTSetup?
+    private var window: [Float]
+    private var ring: [Float]
+    private var ordered: [Float]
+    private var real: [Float]
+    private var imag: [Float]
+    private var mags: [Float]
+    private var ringPos = 0
+    private var levels = [Float](repeating: 0, count: Spectrum.bands)
+    private var lastFFT: CFTimeInterval = 0
+
+    init() {
+        window = [Float](repeating: 0, count: n)
+        vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+        ring = [Float](repeating: 0, count: n)
+        ordered = [Float](repeating: 0, count: n)
+        real = [Float](repeating: 0, count: n / 2)
+        imag = [Float](repeating: 0, count: n / 2)
+        mags = [Float](repeating: 0, count: n / 2)
+        fft = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
+    }
+
+    static var supported: Bool {
+        if #available(macOS 14.2, *) { return true }
+        return false
+    }
+
+    /// Audio process objects of Spotify (they appear once it has opened its audio output)
+    private func spotifyProcesses() -> [AudioObjectID] {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(sys, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(sys, &addr, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.filter { (audioString($0, kAudioProcessPropertyBundleID) ?? "").hasPrefix(Spotify.bundleID) }
+    }
+
+    /// Returns false when Spotify has no audio process yet or the tap could not be made
+    @discardableResult
+    func start() -> Bool {
+        guard !running else { return true }
+        guard #available(macOS 14.2, *) else { return false }
+        let procs = spotifyProcesses()
+        guard !procs.isEmpty else { return false }
+
+        let desc = CATapDescription(stereoMixdownOfProcesses: procs)
+        desc.uuid = UUID()
+        desc.isPrivate = true
+        desc.muteBehavior = .unmuted
+        var tap = AudioObjectID(kAudioObjectUnknown)
+        guard AudioHardwareCreateProcessTap(desc, &tap) == noErr else { return false }
+        tapID = tap
+
+        guard let outDev = audioProp(AudioObjectID(kAudioObjectSystemObject),
+                                     kAudioHardwarePropertyDefaultSystemOutputDevice, AudioObjectID(0)),
+              let outUID = audioString(outDev, kAudioDevicePropertyDeviceUID) else { stop(); return false }
+        if let fmt = audioProp(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()), fmt.mSampleRate > 0 {
+            sampleRate = Float(fmt.mSampleRate)
+        }
+
+        let agg: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Sabina Spectrum",
+            kAudioAggregateDeviceUIDKey: "sabina.spectrum." + UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: outUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outUID]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true,
+                                               kAudioSubTapUIDKey: desc.uuid.uuidString]],
+        ]
+        var aggDev = AudioObjectID(kAudioObjectUnknown)
+        guard AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggDev) == noErr else { stop(); return false }
+        aggID = aggDev
+
+        var proc: AudioDeviceIOProcID?
+        let st = AudioDeviceCreateIOProcIDWithBlock(&proc, aggDev, queue) { [weak self] _, input, _, _, _ in
+            self?.process(input)
+        }
+        guard st == noErr, let p = proc else { stop(); return false }
+        procID = p
+        guard AudioDeviceStart(aggDev, p) == noErr else { stop(); return false }
+        running = true
+        return true
+    }
+
+    func stop() {
+        if aggID != kAudioObjectUnknown {
+            if let p = procID {
+                AudioDeviceStop(aggID, p)
+                AudioDeviceDestroyIOProcID(aggID, p)
+            }
+            AudioHardwareDestroyAggregateDevice(aggID)
+        }
+        if tapID != kAudioObjectUnknown, #available(macOS 14.2, *) {
+            AudioHardwareDestroyProcessTap(tapID)
+        }
+        procID = nil
+        aggID = AudioObjectID(kAudioObjectUnknown)
+        tapID = AudioObjectID(kAudioObjectUnknown)
+        running = false
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            for i in 0..<self.levels.count { self.levels[i] = 0 }
+        }
+    }
+
+    private func process(_ input: UnsafePointer<AudioBufferList>) {
+        let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        guard let first = list.first, let data0 = first.mData else { return }
+        if list.count == 1 {
+            // Interleaved: all channels in one buffer
+            let ch = max(Int(first.mNumberChannels), 1)
+            let frames = Int(first.mDataByteSize) / (4 * ch)
+            let p = data0.assumingMemoryBound(to: Float.self)
+            for f in 0..<frames {
+                var s: Float = 0
+                for c in 0..<ch { s += p[f * ch + c] }
+                push(s / Float(ch))
+            }
+        } else {
+            // One buffer per channel
+            let frames = Int(first.mDataByteSize) / 4
+            for f in 0..<frames {
+                var s: Float = 0
+                for b in list { if let d = b.mData { s += d.assumingMemoryBound(to: Float.self)[f] } }
+                push(s / Float(list.count))
+            }
+        }
+        let now = CACurrentMediaTime()
+        guard now - lastFFT >= 1.0 / 30 else { return }
+        lastFFT = now
+        analyse()
+    }
+
+    @inline(__always) private func push(_ s: Float) {
+        ring[ringPos] = s
+        ringPos = (ringPos + 1) & (n - 1)
+    }
+
+    private func analyse() {
+        guard let fft = fft else { return }
+        let half = n / 2
+        for i in 0..<n { ordered[i] = ring[(ringPos + i) & (n - 1)] * window[i] }
+        real.withUnsafeMutableBufferPointer { rp in
+            imag.withUnsafeMutableBufferPointer { ip in
+                var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
+                ordered.withUnsafeBufferPointer { op in
+                    op.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) {
+                        vDSP_ctoz($0, 2, &split, 1, vDSP_Length(half))
+                    }
+                }
+                vDSP_fft_zrip(fft, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+                vDSP_zvabs(&split, 1, &mags, 1, vDSP_Length(half))
+            }
+        }
+        // Log-spaced bands from 45 Hz to 15 kHz
+        let binHz = sampleRate / Float(n)
+        let lo: Float = 45, hi: Float = 15000
+        let count = Spectrum.bands
+        for b in 0..<count {
+            let f0 = lo * powf(hi / lo, Float(b) / Float(count))
+            let f1 = lo * powf(hi / lo, Float(b + 1) / Float(count))
+            let i0 = max(1, Int(f0 / binHz)), i1 = min(half - 1, max(i0, Int(f1 / binHz)))
+            var peak: Float = 0
+            for i in i0...i1 { peak = max(peak, mags[i]) }
+            // Amplitude in dBFS, tilted up ~3 dB per octave: music has much less energy up high
+            var db = 20 * log10f(peak / Float(n) + 1e-9)
+            db += 3 * log2f(sqrtf(f0 * f1) / 200)
+            let v = min(max((db + 58) / 46, 0), 1)
+            levels[b] = max(v, levels[b] * 0.8)       // fast attack, smooth fall
+        }
+        let out = levels
+        DispatchQueue.main.async { [weak self] in self?.onLevels?(out) }
+    }
+
+    deinit {
+        stop()
+        if let f = fft { vDSP_destroy_fftsetup(f) }
+    }
+}
+
+// MARK: Island model
+
+final class IslandModel: ObservableObject {
+    let spotify = Spotify()
+    @Published var expanded = false
+    @Published var levels = [Float](repeating: 0, count: Spectrum.bands)
+    /// The bars move with the real audio (false: no access to audio, a gentle stand-in animation)
+    @Published var realSpectrum = false
+
+    private let spectrum = Spectrum()
+    private var fakeTimer: Timer?
+    private var retryTimer: Timer?
+    private var lastNonSilent = Date()
+    private var startedAt = Date()
+    var active = false { didSet { update() } }
+
+    init() {
+        spectrum.onLevels = { [weak self] l in self?.receive(l) }
+    }
+
+    private func receive(_ l: [Float]) {
+        guard spectrum.running else { return }
+        if l.contains(where: { $0 > 0.02 }) { lastNonSilent = Date(); realSpectrum = true }
+        // Tap delivers only silence for a while (no "System Audio Recording" access, or a quiet track)
+        if Date().timeIntervalSince(lastNonSilent) > 4, Date().timeIntervalSince(startedAt) > 4 {
+            realSpectrum = false
+        }
+        if realSpectrum { levels = l }
+    }
+
+    /// Starts or stops the audio work so that it runs only while the island shows a playing track:
+    /// on pause, with Spotify closed or with the island hidden nothing runs at all
+    func update() {
+        let want = active && spotify.playing && eqMode != .off
+        if want {
+            if eqMode == .animation {
+                retryTimer?.invalidate(); retryTimer = nil
+                if spectrum.running { spectrum.stop() }
+                realSpectrum = false
+            } else if !spectrum.running {
+                startedAt = Date(); lastNonSilent = .distantPast
+                if !spectrum.start() {
+                    // Spotify opens its audio output a moment after it starts playing
+                    retryTimer?.invalidate()
+                    retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.update() }
+                }
+            }
+            if fakeTimer == nil {
+                fakeTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in self?.fakeStep() }
+            }
+        } else {
+            retryTimer?.invalidate(); retryTimer = nil
+            if spectrum.running { spectrum.stop() }
+            fakeTimer?.invalidate(); fakeTimer = nil
+            withAnimation(.easeOut(duration: 0.3)) {
+                levels = [Float](repeating: 0, count: Spectrum.bands)
+            }
+        }
+    }
+
+    private func fakeStep() {
+        guard !realSpectrum else { return }
+        withAnimation(.easeInOut(duration: 1.0 / 12)) {
+            levels = levels.enumerated().map { i, v in
+                let target = Float.random(in: 0.15...0.85) * (1 - Float(i) / Float(Spectrum.bands) * 0.5)
+                return v * 0.5 + target * 0.5
+            }
+        }
+    }
+}
+
+// MARK: Island views
+
+/// Square top (flush with the screen edge), rounded bottom corners
+struct IslandShape: Shape {
+    var radius: CGFloat
+    var animatableData: CGFloat {
+        get { radius }
+        set { radius = newValue }
+    }
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let rad = min(radius, r.height / 2, r.width / 2)
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - rad))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - rad, y: r.maxY), control: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX + rad, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: r.minX, y: r.maxY - rad), control: CGPoint(x: r.minX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct Bars: View {
+    let levels: [Float]
+    let count: Int
+    let width: CGFloat
+    let height: CGFloat
+    var body: some View {
+        HStack(alignment: .center, spacing: width * 0.6) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(LinearGradient(colors: [Color(red: 0.45, green: 1, blue: 0.6), Color(red: 0.11, green: 0.73, blue: 0.33)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: width, height: max(width, height * CGFloat(level(i))))
+            }
+        }
+        .frame(height: height)
+    }
+    /// Groups the analyser bands into `count` bars
+    private func level(_ i: Int) -> Float {
+        let per = max(levels.count / count, 1)
+        let slice = levels[min(i * per, levels.count - 1)..<min((i + 1) * per, levels.count)]
+        return slice.max() ?? 0
+    }
+}
+
+struct Artwork: View {
+    let image: NSImage?
+    let size: CGFloat
+    var body: some View {
+        Group {
+            if let img = image {
+                Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color(white: 0.18)
+                    Image(systemName: "music.note").foregroundColor(.gray).font(.system(size: size * 0.45))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+    }
+}
+
+struct IconButton: View {
+    let symbol: String
+    var size: CGFloat = 15
+    var tint: Color = .white
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: size + 18, height: size + 14)
+                .background(Circle().fill(Color.white.opacity(hover ? 0.12 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+struct ProgressBar: View {
+    @ObservedObject var spotify: Spotify
+    @State private var dragValue: Double?
+
+    var body: some View {
+        // Ticks twice a second, and only while the expanded player is on screen
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            let dur = max(spotify.duration, 1)
+            let pos = dragValue ?? spotify.currentPosition
+            VStack(spacing: 3) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.2))
+                        Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
+                    }
+                    .frame(height: dragValue == nil ? 4 : 6)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0)
+                        .onChanged { v in dragValue = Double(min(max(v.location.x / g.size.width, 0), 1)) * dur }
+                        .onEnded { v in
+                            spotify.seek(Double(min(max(v.location.x / g.size.width, 0), 1)) * dur)
+                            dragValue = nil
+                        })
+                }
+                .frame(height: 12)
+                HStack {
+                    Text(Self.time(pos)); Spacer(); Text("-" + Self.time(max(dur - pos, 0)))
+                }
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundColor(.gray)
+            }
+        }
+    }
+
+    static func time(_ s: Double) -> String {
+        let t = Int(s.rounded(.down))
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+}
+
+struct IslandView: View {
+    @ObservedObject var model: IslandModel
+    @ObservedObject var spotify: Spotify
+    let notchWidth: CGFloat
+    let notchHeight: CGFloat
+    let canvas: CGSize
+
+    static let expandedSize = CGSize(width: 420, height: 178)
+    static let ear: CGFloat = 40
+
+    var collapsedSize: CGSize { CGSize(width: notchWidth + 2 * IslandView.ear, height: notchHeight) }
+    var size: CGSize { model.expanded ? IslandView.expandedSize : collapsedSize }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                IslandShape(radius: model.expanded ? 28 : notchHeight * 0.4).fill(Color.black)
+                if model.expanded { expanded.transition(.opacity) } else { collapsed.transition(.opacity) }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(IslandShape(radius: model.expanded ? 28 : notchHeight * 0.4))
+            .shadow(color: .black.opacity(model.expanded ? 0.45 : 0), radius: 14, y: 6)
+            Spacer(minLength: 0)
+        }
+        .frame(width: canvas.width, height: canvas.height)
+        .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.expanded)
+    }
+
+    private var collapsed: some View {
+        HStack {
+            Artwork(image: spotify.artwork, size: notchHeight - 12)
+            Spacer()
+            Bars(levels: model.levels, count: 4, width: 3, height: notchHeight - 16)
+                .padding(.trailing, 2)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: notchHeight)
+    }
+
+    private var expanded: some View {
+        VStack(spacing: 8) {
+            Color.clear.frame(height: max(notchHeight - 10, 0))      // the camera notch lives here
+            HStack(spacing: 12) {
+                Artwork(image: spotify.artwork, size: 52)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(spotify.title).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                    Text(spotify.artist).font(.system(size: 12)).foregroundColor(.gray).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Bars(levels: model.levels, count: 6, width: 3.5, height: 26)
+            }
+            ProgressBar(spotify: spotify)
+            HStack(spacing: 6) {
+                IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? .green : .gray) { spotify.toggleShuffle() }
+                Spacer()
+                IconButton(symbol: "backward.fill", size: 17) { spotify.previous() }
+                IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22) {
+                    spotify.playPause(); model.update()
+                }
+                IconButton(symbol: "forward.fill", size: 17) { spotify.next() }
+                Spacer()
+                IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? .green : .gray) { spotify.toggleRepeat() }
+                IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
+                           tint: spotify.likedPressed ? .green : .gray) { spotify.like() }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+}
+
+// MARK: Island window
+
+final class IslandHostingView<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class IslandController {
+    let model = IslandModel()
+    private var panel: NSPanel?
+    private var monitors: [Any] = []
+    private var observers: [NSObjectProtocol] = []
+    private var bag: [Any] = []
+    private var notchWidth: CGFloat = 200
+    private var notchHeight: CGFloat = 32
+    private var screenFrame = NSRect.zero
+    private let canvas = CGSize(width: IslandView.expandedSize.width + 40, height: IslandView.expandedSize.height + 30)
+
+    init() {
+        // Show/hide with Spotify and restart the analyser when playback starts or stops
+        bag.append(model.spotify.objectWillChange.sink { [weak self] in
+            DispatchQueue.main.async { self?.syncVisibility() }
+        })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.layout() })
+        syncVisibility()
+    }
+
+    func setEnabled(_ on: Bool) {
+        islandEnabled = on
+        syncVisibility()
+    }
+
+    private var shouldShow: Bool { islandEnabled && model.spotify.hasTrack }
+
+    private func syncVisibility() {
+        if shouldShow {
+            if panel == nil { makePanel() }
+            if panel?.isVisible == false { layout(); panel?.orderFrontRegardless(); startMonitors() }
+        } else if let p = panel, p.isVisible {
+            p.orderOut(nil)
+            stopMonitors()
+            model.expanded = false
+        }
+        let active = shouldShow
+        if model.active != active { model.active = active } else { model.update() }
+    }
+
+    private func makePanel() {
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: canvas),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        p.isMovable = false
+        p.ignoresMouseEvents = true
+        p.becomesKeyOnlyIfNeeded = true
+        panel = p
+        layout()
+    }
+
+    /// Notch size of the built-in screen (or a notch-sized island on a screen without one)
+    private func layout() {
+        guard let p = panel else { return }
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
+        screenFrame = screen.frame
+        if screen.safeAreaInsets.top > 0,
+           let l = screen.auxiliaryTopLeftArea, let r = screen.auxiliaryTopRightArea {
+            notchWidth = screen.frame.width - l.width - r.width
+            notchHeight = screen.safeAreaInsets.top
+        } else {
+            notchWidth = 180
+            notchHeight = NSStatusBar.system.thickness
+        }
+        p.contentView = IslandHostingView(rootView: IslandView(model: model, spotify: model.spotify,
+                                                               notchWidth: notchWidth, notchHeight: notchHeight,
+                                                               canvas: canvas))
+        p.setFrame(NSRect(x: screenFrame.midX - canvas.width / 2, y: screenFrame.maxY - canvas.height,
+                          width: canvas.width, height: canvas.height), display: true)
+    }
+
+    /// The black area on screen right now, in screen coordinates
+    private func visibleRect() -> NSRect {
+        let s = model.expanded ? IslandView.expandedSize
+                               : CGSize(width: notchWidth + 2 * IslandView.ear, height: notchHeight)
+        return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height)
+    }
+
+    /// Mouse-move events, not a timer: costs nothing while the mouse is still
+    private func startMonitors() {
+        guard monitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in self?.mouseMoved() }) {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.mouseMoved(); return e }) {
+            monitors.append(l)
+        }
+    }
+
+    private func stopMonitors() {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+    }
+
+    private func mouseMoved() {
+        let pt = NSEvent.mouseLocation
+        let inside = visibleRect().insetBy(dx: model.expanded ? -8 : 0, dy: model.expanded ? -8 : 0).contains(pt)
+        if inside != model.expanded {
+            if inside { model.spotify.refresh() }    // repeat/shuffle may have changed in Spotify itself
+            model.expanded = inside
+        }
+        panel?.ignoresMouseEvents = !inside
+    }
+}

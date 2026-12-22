@@ -12,5 +12,7 @@
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSUIElement</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Sabina показывает трек из Spotify и управляет воспроизведением в музыкальном островке.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Sabina слушает звук Spotify, чтобы эквалайзер в островке двигался в такт музыке.</string>
 </dict>
 </plist>
