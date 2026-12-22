@@ -98,11 +98,15 @@ struct LockView: View {
         let color = { (hex: String?) in hex.flatMap(LyricsTheme.color).map { Palette.rgb(NSColor($0)) } }
         let own = color(theme?.textColor)
         let rainbow = look.rainbow && own == nil && spotify.palette.count >= 4
+        // The background has the colours of the cover too: a red line on red could not be read, so the
+        // colours are only a tint of white here
+        let white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
+        let tint = { (c: NSColor, k: CGFloat) in Palette.mix(c, white, k) }
         return LineStyle(theme: theme ?? Self.noTheme, fontSize: prefs.fontSize, centered: look.centered, synced: lyrics.synced,
-                         colors: rainbow ? spotify.palette : [own ?? NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)],
-                         current: rainbow || own != nil || !look.accentLine ? nil : spotify.palette.first,
-                         past: 0.35, next: 0.55, glow: look.glow,
-                         glowColor: rainbow ? nil : color(theme?.glowColor) ?? spotify.palette.first, edge: 0.4)
+                         colors: rainbow ? spotify.palette.map { tint($0, 0.45) } : [own ?? white],
+                         current: rainbow || own != nil || !look.accentLine ? nil : tint(spotify.palette[0], 0.72),
+                         past: 0.32, next: 0.5, glow: look.glow,
+                         glowColor: rainbow ? nil : color(theme?.glowColor) ?? tint(spotify.palette[0], 0.45), edge: 0.5)
     }
 
     @ViewBuilder private var background: some View {
