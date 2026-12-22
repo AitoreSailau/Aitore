@@ -89,7 +89,7 @@ final class LinesNSView: NSView {
     static var resizing = false {
         didSet { if !resizing, oldValue { NotificationCenter.default.post(name: resized, object: nil) } }
     }
-    private static let resized = Notification.Name("SabinaLyricsResized")
+    private static let resized = Notification.Name("AitoreLyricsResized")
     private var observer: NSObjectProtocol?
 
     override func viewDidMoveToWindow() {

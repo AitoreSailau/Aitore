@@ -25,14 +25,14 @@ for scale in [1, 2] {
         rgb(b.1).setFill()
         NSBezierPath(roundedRect: NSRect(x: size.width / 2 - 23 + CGFloat(i) * 10, y: size.height - 23 - b.0 / 2, width: 5, height: b.0), xRadius: 2.5, yRadius: 2.5).fill()
     }
-    text("Перетащите Sabina в «Программы»", 300, .systemFont(ofSize: 21, weight: .bold), rgb(0x2B1B4D))
+    text("Перетащите Aitore в «Программы»", 300, .systemFont(ofSize: 21, weight: .bold), rgb(0x2B1B4D))
     // Arrow between the icons
     let y: CGFloat = 200, a = NSBezierPath()
     a.move(to: NSPoint(x: 262, y: y)); a.line(to: NSPoint(x: 352, y: y))
     a.move(to: NSPoint(x: 332, y: y + 18)); a.line(to: NSPoint(x: 353, y: y)); a.line(to: NSPoint(x: 332, y: y - 18))
     a.lineWidth = 7; a.lineCapStyle = .round; a.lineJoinStyle = .round
     rgb(0x7A35C9, 0.75).setStroke(); a.stroke()
-    text("Если macOS не даёт открыть Sabina: Системные настройки → Конфиденциальность", 48, .systemFont(ofSize: 12, weight: .medium), rgb(0x2B1B4D, 0.75))
+    text("Если macOS не даёт открыть Aitore: Системные настройки → Конфиденциальность", 48, .systemFont(ofSize: 12, weight: .medium), rgb(0x2B1B4D, 0.75))
     text("и безопасность → «Всё равно открыть»", 31, .systemFont(ofSize: 12, weight: .medium), rgb(0x2B1B4D, 0.75))
     NSGraphicsContext.current?.flushGraphics()
     try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out + (scale == 2 ? "/bg@2x.png" : "/bg.png")))

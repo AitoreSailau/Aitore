@@ -83,7 +83,7 @@ final class Lyrics: ObservableObject {
     private func fetch(_ url: URL, key k: String, done: @escaping (Bool) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 10)
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        req.setValue("Sabina/\(v)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Aitore/\(v)", forHTTPHeaderField: "User-Agent")
         task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) }

@@ -481,10 +481,10 @@ final class Spectrum {
     /// The tap could not be made, for example because Spotify has no audio output yet (main thread)
     var onFail: (() -> Void)?
 
-    private let queue = DispatchQueue(label: "sabina.spectrum", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "aitore.spectrum", qos: .userInitiated)
     /// Every call that opens or closes the tap waits for the system's audio service, which itself may be
     /// waiting for the user's permission. On the main thread that froze the whole app.
-    private let control = DispatchQueue(label: "sabina.spectrum.control", qos: .userInitiated)
+    private let control = DispatchQueue(label: "aitore.spectrum.control", qos: .userInitiated)
     private var generation = 0
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggID = AudioObjectID(kAudioObjectUnknown)
@@ -581,8 +581,8 @@ final class Spectrum {
         }
 
         let agg: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Sabina Spectrum",
-            kAudioAggregateDeviceUIDKey: "sabina.spectrum." + UUID().uuidString,
+            kAudioAggregateDeviceNameKey: "Aitore Spectrum",
+            kAudioAggregateDeviceUIDKey: "aitore.spectrum." + UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,

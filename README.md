@@ -1,6 +1,6 @@
 <img src="docs/icon.png" width="110" align="right" alt="">
 
-# Sabina
+# Aitore
 
 A macOS menu bar app that turns the notch into a Spotify player with karaoke, and makes your MacBook trackpad vibrate while you type.
 
@@ -34,11 +34,11 @@ A macOS menu bar app that turns the notch into a Spotify player with karaoke, an
 
 ## Install
 
-1. Download `Sabina.dmg` from [Releases](../../releases/latest) and open it.
-2. Drag **Sabina** onto **Applications**.
+1. Download `Aitore.dmg` from [Releases](../../releases/latest) and open it.
+2. Drag **Aitore** onto **Applications**.
 3. The app is not notarized, so macOS blocks the first launch: open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** (before macOS 15: right-click the app → **Open**).
-   If macOS says the app is damaged: `xattr -dr com.apple.quarantine /Applications/Sabina.app`
-4. Grant **System Settings → Privacy & Security → Input Monitoring** to Sabina, then relaunch it.
+   If macOS says the app is damaged: `xattr -dr com.apple.quarantine /Applications/Aitore.app`
+4. Grant **System Settings → Privacy & Security → Input Monitoring** to Aitore, then relaunch it.
 
 Requires macOS 12+ (the equalizer follows the real sound from macOS 14.2) and a MacBook with a Force Touch trackpad (2015 or newer).
 
@@ -47,14 +47,14 @@ From the first release that has the updater (1.2) on, new versions install thems
 ## Build
 
 ```bash
-bash build.sh       # universal app in ./build/Sabina.app (ad-hoc signed: no self-update)
+bash build.sh       # universal app in ./build/Aitore.app (ad-hoc signed: no self-update)
 ```
 
 Needs Xcode Command Line Tools (`xcode-select --install`).
 
 ### Releasing a new version
 
-Push a tag: `git tag v2.1 && git push origin v2.1`. GitHub Actions builds the app, sets its version to `2.1`, signs it and attaches `Sabina.dmg` (for people) and `Sabina.zip` (for the updater) to a release. Running copies pick it up on their next check.
+Push a tag: `git tag v2.1 && git push origin v2.1`. GitHub Actions builds the app, sets its version to `2.1`, signs it and attaches `Aitore.dmg` (for people) and `Aitore.zip` (for the updater) to a release. Don't rename the repository or the zip: installed copies look for exactly these names. Running copies pick it up on their next check.
 
 ### Signing and the updater
 
@@ -67,7 +67,7 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 - Key presses are observed with a listen-only `CGEventTap` (needs Input Monitoring). Nothing is logged or sent anywhere.
 - Haptics use the private `MultitouchSupport` framework, because the public `NSHapticFeedbackManager` only fires while a finger touches the trackpad. If the private call fails, the app falls back to the public API (the menu shows which mode is active).
 - Finger touches are detected through the same private `MultitouchSupport` framework (contact frames of the trackpad that owns the actuator). Swipes are recognised from the same finger frames (the centre of 3 or 4 fingers moving far enough), not from what macOS does with the gesture. Pinch-to-zoom uses a global `NSEvent` monitor for magnify gestures.
-- If there is no vibration on keys, the menu shows **Keys: no Input Monitoring access** – grant it to Sabina (and keep the app in `/Applications`, not in Downloads). Granting access while the app runs makes it restart itself.
+- If there is no vibration on keys, the menu shows **Keys: no Input Monitoring access** – grant it to Aitore (and keep the app in `/Applications`, not in Downloads). Granting access while the app runs makes it restart itself.
 - Backlight uses the private `CoreBrightness` `KeyboardBrightnessClient`. It can break on any macOS update, and it will not work if the backlight is off.
 - The player on the lock screen uses private `SkyLight` window server spaces, because macOS keeps ordinary windows below the lock screen. It can stop working with any macOS update; unlocking is not affected.
 - The equalizer uses a Core Audio process tap on Spotify only, and only while music plays. Nothing is recorded.
@@ -78,7 +78,13 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 
 Подробный гид с картинками: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
-Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Sabina → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Sabina.dmg` из Releases, перетащи Sabina в «Программы» и дай доступ Input Monitoring.
+Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Aitore → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Aitore.dmg` из Releases, перетащи Aitore в «Программы» и дай доступ Input Monitoring.
+
+## Free and open source
+
+Aitore is free, and the source is open under the MIT license. No ads, no paid features.
+
+**По-русски:** приложение бесплатное, исходный код открыт. Нет ни рекламы, ни платных функций.
 
 ## License
 

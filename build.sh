@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds a universal (Apple Silicon + Intel) Sabina.app into ./build
+# Builds a universal (Apple Silicon + Intel) Aitore.app into ./build
 #
 # Optional environment:
 #   SIGN_IDENTITY  codesign identity (name or SHA-1 of a certificate). Default: ad-hoc ("-").
@@ -10,16 +10,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/Sabina.app"
+APP="build/Aitore.app"
 SIGN="${SIGN_IDENTITY:--}"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/"      # drawn by tools/icon.swift
 
-swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/sabina_arm
-swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/sabina_x86
-lipo -create build/sabina_arm build/sabina_x86 -output "$APP/Contents/MacOS/Sabina"
-rm build/sabina_arm build/sabina_x86
+swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/aitore_arm
+swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Updater.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift -o build/aitore_x86
+lipo -create build/aitore_arm build/aitore_x86 -output "$APP/Contents/MacOS/Aitore"
+rm build/aitore_arm build/aitore_x86
 
 cp Info.plist "$APP/Contents/Info.plist"
 if [ -n "${VERSION:-}" ]; then

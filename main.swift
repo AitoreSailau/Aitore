@@ -192,7 +192,7 @@ final class Haptics {
     private var actuator: UnsafeMutableRawPointer?
     private var actuateFn: ActuateFn?
     private var devices: CFArray?                    // keeps the device refs alive for the touch callback
-    private let queue = DispatchQueue(label: "sabina.haptics")
+    private let queue = DispatchQueue(label: "aitore.haptics")
     private var gen = 0
     private static let ids: [Int32] = [3, 4, 5, 6]   // light ... strong
     var hasPrivateActuator: Bool { actuator != nil }
@@ -301,7 +301,7 @@ final class Backlight {
     private let setSel = NSSelectorFromString("setBrightness:forKeyboard:")
     private let getSel = NSSelectorFromString("brightnessForKeyboard:")
     private var kbID: UInt64 = 1
-    private let queue = DispatchQueue(label: "sabina.backlight")
+    private let queue = DispatchQueue(label: "aitore.backlight")
     private var gen = 0
     private var base: Float?
     var isAvailable: Bool { client != nil && setFn != nil && getFn != nil }
@@ -447,7 +447,7 @@ final class SettingsWindow {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Sabina — Настройки"
+        window.title = "Aitore — Настройки"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -946,7 +946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let win = NSMenu(title: "Окно")
         win.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        for m in [NSMenu(title: "Sabina"), edit, win] {
+        for m in [NSMenu(title: "Aitore"), edit, win] {
             let item = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
             item.submenu = m
             main.addItem(item)
@@ -957,7 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = AppDelegate.makeMainMenu()
         statusItem.button?.image = AppDelegate.menuIcon()
-        statusItem.button?.setAccessibilityLabel("Sabina")
+        statusItem.button?.setAccessibilityLabel("Aitore")
 
         updater = Updater(autoInstall: { autoUpdate }, quit: { NSApp.terminate(nil) })
         updater.onChange = { [weak self] in self?.refreshUpdateItem() }

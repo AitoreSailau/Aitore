@@ -56,31 +56,31 @@ jobs:
           bash build.sh
 
       - name: Zip
-        run: ditto -c -k --keepParent build/Sabina.app Sabina.zip
+        run: ditto -c -k --keepParent build/Aitore.app Aitore.zip
 
-      # The disk image is for people, Sabina.zip above is what the self-updater downloads: keep both
+      # The disk image is for people, Aitore.zip above is what the self-updater downloads: keep both
       - name: Disk image
         run: |
           python3 -m venv "$RUNNER_TEMP/dmg"
           "$RUNNER_TEMP/dmg/bin/pip" -q install dmgbuild==1.6.5
-          "$RUNNER_TEMP/dmg/bin/dmgbuild" -s dmg/settings.py Sabina Sabina.dmg
-          hdiutil attach Sabina.dmg -nobrowse -mountpoint "$RUNNER_TEMP/mnt"
-          codesign --verify --strict "$RUNNER_TEMP/mnt/Sabina.app"
+          "$RUNNER_TEMP/dmg/bin/dmgbuild" -s dmg/settings.py Aitore Aitore.dmg
+          hdiutil attach Aitore.dmg -nobrowse -mountpoint "$RUNNER_TEMP/mnt"
+          codesign --verify --strict "$RUNNER_TEMP/mnt/Aitore.app"
           test "$(readlink "$RUNNER_TEMP/mnt/Applications")" = /Applications
           hdiutil detach "$RUNNER_TEMP/mnt"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Sabina
+          name: Aitore
           path: |
-            Sabina.zip
-            Sabina.dmg
+            Aitore.zip
+            Aitore.dmg
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            Sabina.dmg
-            Sabina.zip
+            Aitore.dmg
+            Aitore.zip
           fail_on_unmatched_files: true

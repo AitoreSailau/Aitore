@@ -116,8 +116,8 @@ final class SpotifyAPI {
             conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
                 let req = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 let ok = self?.handleCallback(req) ?? false
-                let body = ok ? "Sabina: вход в Spotify выполнен. Окно можно закрыть."
-                              : "Sabina: не удалось войти в Spotify. Попробуйте ещё раз из настроек."
+                let body = ok ? "Aitore: вход в Spotify выполнен. Окно можно закрыть."
+                              : "Aitore: не удалось войти в Spotify. Попробуйте ещё раз из настроек."
                 let html = "<html><meta charset=utf-8><body style='font:16px -apple-system;padding:40px'>\(body)</body></html>"
                 let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
                 conn.send(content: resp.data(using: .utf8), completion: .contentProcessed { _ in conn.cancel() })
@@ -552,7 +552,7 @@ final class ClaudeBrain {
     }
 
     private static let system = """
-    You are the voice assistant of Sabina, a Mac menu bar app that controls the Spotify desktop app. \
+    You are the voice assistant of Aitore, a Mac menu bar app that controls the Spotify desktop app. \
     The user spoke one phrase (speech recognition, may contain misheard words). Decide what to do and \
     write a short reply for a small screen.
 
@@ -641,7 +641,7 @@ final class ClaudeBrain {
             let spec = (try? JSONSerialization.data(withJSONObject: schema, options: .sortedKeys)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
             req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: timeout)
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            req.setValue("Sabina", forHTTPHeaderField: "X-Title")
+            req.setValue("Aitore", forHTTPHeaderField: "X-Title")
             body = [
                 "models": Self.freeModels,
                 "max_tokens": maxTokens,

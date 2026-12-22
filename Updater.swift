@@ -3,7 +3,7 @@ import Security
 
 // MARK: - Self-updater
 //
-// Checks the latest GitHub release, downloads Sabina.zip, verifies that the new app is signed
+// Checks the latest GitHub release, downloads Aitore.zip, verifies that the new app is signed
 // with the SAME identity as the running app, swaps the bundle and relaunches.
 //
 // Safety rules:
@@ -26,9 +26,11 @@ enum UpdateState: Equatable {
 final class Updater {
     struct Release { let version: String; let assetURL: URL }
 
-    static let defaultAPI = URL(string: "https://api.github.com/repos/AitoreSailau/Sabina/releases/latest")!
-    static let defaultAssetPrefix = "https://github.com/AitoreSailau/Sabina/releases/download/"
-    static let assetName = "Sabina.zip"
+    static let defaultAPI = URL(string: "https://api.github.com/repos/AitoreSailau/Aitore/releases/latest")!
+    static let defaultAssetPrefix = "https://github.com/AitoreSailau/Aitore/releases/download/"
+    // Installed copies look for exactly this repository and file name: renaming either cuts them off
+    // from updates. (Copies up to 1.6, when the app was called Sabina, have to be replaced by hand.)
+    static let assetName = "Aitore.zip"
 
     private let apiURL: URL
     private let assetPrefix: String
@@ -72,7 +74,7 @@ final class Updater {
         state = .checking
         var req = URLRequest(url: apiURL, timeoutInterval: 20)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Sabina-Updater/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Aitore-Updater/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         session.dataTask(with: req) { [weak self] data, resp, err in
             DispatchQueue.main.async { self?.handleFeed(data, resp, err) }
         }.resume()
@@ -85,7 +87,7 @@ final class Updater {
         state = .working(rel.version)
         let appPath = Bundle.main.bundlePath
         var req = URLRequest(url: rel.assetURL, timeoutInterval: 120)
-        req.setValue("Sabina-Updater/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Aitore-Updater/\(currentVersion)", forHTTPHeaderField: "User-Agent")
         session.downloadTask(with: req) { [weak self] tmp, resp, err in
             guard let self = self else { return }
             // The temporary file disappears when this handler returns, so everything happens here
@@ -143,7 +145,7 @@ final class Updater {
             return "не удалось скачать обновление"
         }
         let fm = FileManager.default
-        let work = fm.temporaryDirectory.appendingPathComponent("sabina-update-\(UUID().uuidString)")
+        let work = fm.temporaryDirectory.appendingPathComponent("aitore-update-\(UUID().uuidString)")
         func bail(_ message: String) -> String { try? fm.removeItem(at: work); return message }
 
         let zip = work.appendingPathComponent("update.zip")

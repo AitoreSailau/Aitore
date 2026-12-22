@@ -229,7 +229,7 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     }()
 
     static let system = """
-    You design themes for the karaoke lyrics window of Sabina, a Mac music app. The user describes, \
+    You design themes for the karaoke lyrics window of Aitore, a Mac music app. The user describes, \
     usually in Russian, how the window should look and for which songs. Answer with the complete theme.
 
     name: short, in the user's language.
