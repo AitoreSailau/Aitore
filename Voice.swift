@@ -434,18 +434,34 @@ final class ClaudeBrain {
     private var keyCache: String?
     var apiKey: String? {
         get {
-            if !keyLoaded { keyCache = Keychain.get("anthropic"); keyLoaded = true }
+            if !keyLoaded { keyCache = Keychain.get("anthropic").flatMap(Self.cleanKey); keyLoaded = true }
             return keyCache
         }
         set {
-            let v = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let clean = (v?.isEmpty ?? true) ? nil : v
-            guard clean != apiKey else { return }
+            let clean = newValue.flatMap(Self.cleanKey)
             keyCache = clean; keyLoaded = true
             Keychain.set("anthropic", clean)
         }
     }
     var isOn: Bool { apiKey != nil }
+
+    /// Finds the key in pasted text: quotes, backticks, invisible characters, line breaks and
+    /// typographic dashes around or inside it are common. nil when there is no known kind of key,
+    /// so that a key is never sent to the wrong service.
+    static func cleanKey(_ text: String) -> String? {
+        var t = ""
+        for u in text.unicodeScalars {
+            switch u.properties.generalCategory {
+            case .dashPunctuation, .mathSymbol where u == "\u{2212}": t += "-"
+            case .control, .format, .lineSeparator, .paragraphSeparator: continue
+            default: t.unicodeScalars.append(u)
+            }
+        }
+        guard let r = t.range(of: "sk-(or|ant)-[A-Za-z0-9_-]{16,}", options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let key = String(t[r])
+        let prefix = key.lowercased().hasPrefix("sk-or-") ? "sk-or-" : "sk-ant-"
+        return prefix + key.dropFirst(prefix.count)
+    }
 
     struct Answer {
         let command: VoiceCommand?

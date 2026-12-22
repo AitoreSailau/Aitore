@@ -696,6 +696,11 @@ final class SettingsWindow {
         let brainStatus = NSTextField(labelWithString: brain.isOn ? "\(brain.providerName): включён ✓" : "Выключен (работает простой разбор фраз)")
         bind(keyField) {
             guard !keyField.stringValue.isEmpty else { return }
+            guard ClaudeBrain.cleanKey(keyField.stringValue) != nil else {
+                keyField.stringValue = ""
+                brainStatus.stringValue = "Это не ключ: он начинается с sk-or- или sk-ant-. Скопируйте его целиком"
+                return
+            }
             brain.apiKey = keyField.stringValue
             keyField.stringValue = ""
             keyField.placeholderString = "ключ сохранён — вставьте новый, чтобы заменить"
