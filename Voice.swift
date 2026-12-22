@@ -343,6 +343,120 @@ enum VoiceCommand: Equatable {
     }
 }
 
+
+// MARK: Claude (optional): free-form requests and text replies
+
+/// With the user's Anthropic API key, the phrase goes to Claude Haiku 5.5, which turns it into a
+/// command and a short reply ("поставь что-нибудь бодрое", "что сейчас играет?"). Without a key the
+/// local parser above is used. Only the phrase and the current track's name go to the API.
+final class ClaudeBrain {
+    static let shared = ClaudeBrain()
+    static let model = "claude-haiku-5-5"
+
+    private var keyLoaded = false
+    private var keyCache: String?
+    var apiKey: String? {
+        get {
+            if !keyLoaded { keyCache = Keychain.get("anthropic"); keyLoaded = true }
+            return keyCache
+        }
+        set {
+            let v = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = (v?.isEmpty ?? true) ? nil : v
+            guard clean != apiKey else { return }
+            keyCache = clean; keyLoaded = true
+            Keychain.set("anthropic", clean)
+        }
+    }
+    var isOn: Bool { apiKey != nil }
+
+    struct Answer {
+        let command: VoiceCommand?
+        let reply: String
+    }
+
+    private static let system = """
+    You are the voice assistant of Sabina, a Mac menu bar app that controls the Spotify desktop app. \
+    The user spoke one phrase (speech recognition, may contain misheard words). Decide what to do and \
+    write a short reply for a small screen.
+
+    Actions: play (search Spotify and play), pause, resume, next, previous, like (like the current \
+    track), none (just answer).
+    For play: kind is track, album, playlist, artist, or liked (the user's Liked Songs: "любимые \
+    треки", "мои лайки"). query is what to search for, fixing obviously misheard names of artists, \
+    albums and songs. mine is true when the user means their own playlist ("мой плейлист …"). For a \
+    mood or genre ("что-нибудь бодрое", "music for studying") use kind playlist with a good search \
+    query. For other actions set kind to track, query to "" and mine to false.
+    reply: at most 70 characters, in the language the user spoke, friendly and plain, no emoji. \
+    For play, say what you are turning on. For questions about the current track or music, answer \
+    in reply with action none. If the request has nothing to do with music, answer briefly with none.
+    """
+
+    private static let schema: [String: Any] = [
+        "type": "object",
+        "properties": [
+            "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "none"]],
+            "kind": ["type": "string", "enum": ["track", "album", "playlist", "artist", "liked"]],
+            "query": ["type": "string"],
+            "mine": ["type": "boolean"],
+            "reply": ["type": "string"],
+        ],
+        "required": ["action", "kind", "query", "mine", "reply"],
+        "additionalProperties": false,
+    ]
+
+    /// done(nil) when the API could not be reached or answered badly: the caller falls back to the local parser
+    func interpret(_ phrase: String, nowPlaying: String, done: @escaping (Answer?, String?) -> Void) {
+        guard let key = apiKey else { done(nil, nil); return }
+        let body: [String: Any] = [
+            "model": Self.model,
+            "max_tokens": 1024,
+            "system": Self.system,
+            "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": Self.schema]],
+            "messages": [["role": "user", "content": "Now playing: \(nowPlaying.isEmpty ? "nothing" : nowPlaying)\nPhrase: \(phrase)"]],
+        ]
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 12)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-api-key")
+        req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async {
+                if error != nil { done(nil, "нет связи с Claude"); return }
+                guard code == 200, let json = json else {
+                    let msg = ((json?["error"] as? [String: Any])?["message"] as? String) ?? "Claude ответил \(code)"
+                    done(nil, code == 401 ? "неверный API-ключ Anthropic" : msg)
+                    return
+                }
+                if (json["stop_reason"] as? String) == "refusal" { done(Answer(command: nil, reply: "Не могу с этим помочь"), nil); return }
+                // Structured output arrives as JSON text; thinking blocks (if any) are skipped
+                let text = (json["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
+                guard let t = text, let d = t.data(using: .utf8),
+                      let out = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      let action = out["action"] as? String else { done(nil, "непонятный ответ Claude"); return }
+                let reply = (out["reply"] as? String) ?? ""
+                let query = (out["query"] as? String) ?? ""
+                let kind = SpotifyAPI.Kind(rawValue: out["kind"] as? String ?? "track") ?? .track
+                let mine = out["mine"] as? Bool ?? false
+                let cmd: VoiceCommand?
+                switch action {
+                case "play": cmd = (query.isEmpty && kind != .liked) ? nil : .play(kind, query, mine: mine, own: mine)
+                case "pause": cmd = .pause
+                case "resume": cmd = .resume
+                case "next": cmd = .next
+                case "previous": cmd = .previous
+                case "like": cmd = .like
+                default: cmd = nil
+                }
+                done(Answer(command: cmd, reply: reply), nil)
+            }
+        }.resume()
+    }
+}
+
 // MARK: Speech
 
 final class VoiceAssistant: ObservableObject {
@@ -428,18 +542,37 @@ final class VoiceAssistant: ObservableObject {
         let phrase = transcript
         cleanup()
         guard !phrase.isEmpty else { Self.sound("Funk"); show("Ничего не услышал"); return }
-        guard let cmd = VoiceCommand.parse(phrase) else { Self.sound("Funk"); show("Не понял: \(phrase)"); return }
         Self.sound("Pop")                                    // heard you
+        let brain = ClaudeBrain.shared
+        guard brain.isOn else { runLocal(phrase); return }
+        show("Думаю…", keep: true)
+        let playing = spotify.title.isEmpty ? "" : "\(spotify.title) — \(spotify.artist)"
+        brain.interpret(phrase, nowPlaying: playing) { [weak self] answer, error in
+            guard let self = self else { return }
+            guard let a = answer else {
+                // Claude unreachable or misconfigured: the local parser still works
+                self.runLocal(phrase, note: error)
+                return
+            }
+            if let cmd = a.command { self.run(cmd, reply: a.reply) }
+            else { self.show(a.reply.isEmpty ? "Не понял: \(phrase)" : a.reply, seconds: 6) }
+        }
+    }
+
+    private func runLocal(_ phrase: String, note: String? = nil) {
+        guard let cmd = VoiceCommand.parse(phrase) else {
+            Self.sound("Funk"); show(note.map { "Claude: \($0)" } ?? "Не понял: \(phrase)"); return
+        }
         run(cmd)
     }
 
-    private func run(_ cmd: VoiceCommand) {
+    private func run(_ cmd: VoiceCommand, reply: String? = nil) {
         switch cmd {
-        case .pause: if spotify.playing { spotify.playPause() }; show("Пауза")
-        case .resume: if !spotify.playing { spotify.playPause() }; show("Играю")
-        case .next: spotify.next(); show("Следующий трек")
-        case .previous: spotify.previous(); show("Предыдущий трек")
-        case .like: spotify.like(); show("Лайк")
+        case .pause: if spotify.playing { spotify.playPause() }; show(reply ?? "Пауза")
+        case .resume: if !spotify.playing { spotify.playPause() }; show(reply ?? "Играю")
+        case .next: spotify.next(); show(reply ?? "Следующий трек")
+        case .previous: spotify.previous(); show(reply ?? "Предыдущий трек")
+        case .like: spotify.like(); show(reply ?? "Лайк")
         case .play(let kind, let q, let mine, let own):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
@@ -457,7 +590,11 @@ final class VoiceAssistant: ObservableObject {
                 case .artist: what = "артиста"
                 case .track, .liked: what = ""
                 }
-                self.show(("Включаю " + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
+                if let r = reply, !r.isEmpty, let n = name {
+                    self.show(r + " · " + n, seconds: 5)
+                } else {
+                    self.show(("Включаю " + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
+                }
             }
         }
     }
@@ -469,10 +606,10 @@ final class VoiceAssistant: ObservableObject {
         s.play()
     }
 
-    private func show(_ text: String, keep: Bool = false) {
+    private func show(_ text: String, keep: Bool = false, seconds: TimeInterval = 3) {
         status = text
         statusTimer?.invalidate()
         guard !keep else { return }
-        statusTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.status = "" }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.status = "" }
     }
 }

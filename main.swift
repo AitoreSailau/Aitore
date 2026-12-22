@@ -685,6 +685,29 @@ final class SettingsWindow {
         }
         api.onChange = { DispatchQueue.main.async { refresh() } }
         refresh()
+        // Optional: Claude for free-form requests
+        let brain = ClaudeBrain.shared
+        let ch = NSTextField(labelWithString: "Claude (по желанию)")
+        ch.font = NSFont.boldSystemFont(ofSize: 13)
+        let keyField = NSSecureTextField(string: "")
+        keyField.placeholderString = brain.isOn ? "ключ сохранён — вставьте новый, чтобы заменить" : "sk-ant-…"
+        keyField.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        keyField.cell?.sendsActionOnEndEditing = true
+        let brainStatus = NSTextField(labelWithString: brain.isOn ? "Claude Haiku 5.5: включён ✓" : "Claude: выключен (работает простой разбор фраз)")
+        bind(keyField) {
+            guard !keyField.stringValue.isEmpty else { return }
+            brain.apiKey = keyField.stringValue
+            keyField.stringValue = ""
+            keyField.placeholderString = "ключ сохранён — вставьте новый, чтобы заменить"
+            brainStatus.stringValue = "Claude Haiku 5.5: включён ✓"
+        }
+        let removeKey = NSButton(title: "Удалить ключ", target: nil, action: nil)
+        bind(removeKey) {
+            brain.apiKey = nil
+            keyField.placeholderString = "sk-ant-…"
+            brainStatus.stringValue = "Claude: выключен (работает простой разбор фраз)"
+        }
+
         let voicePage = page([
             vstack([
                 vh,
@@ -695,6 +718,14 @@ final class SettingsWindow {
                 labelRow("Client ID", idField),
                 loginBtn,
                 status,
+            ]),
+            separator(),
+            vstack([
+                ch,
+                note("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?») и отвечает текстом. Платно, по факту: доли цента за команду.\nКлюч: platform.claude.com → API Keys. Хранится в связке ключей macOS."),
+                labelRow("API-ключ", keyField),
+                removeKey,
+                brainStatus,
             ])
         ])
 
