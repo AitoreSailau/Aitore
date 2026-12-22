@@ -512,6 +512,7 @@ struct ThemeDetails: View {
     @Binding var theme: LyricsTheme
     let spotify: Spotify
     let sample: Lyrics
+    @State private var saved = false
 
     private func row<V: View>(_ title: String, @ViewBuilder _ v: () -> V) -> some View {
         HStack { Text(title).frame(width: 150, alignment: .leading); v() }
@@ -538,6 +539,16 @@ struct ThemeDetails: View {
             .frame(width: 540, height: 284)
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
+            // Every change is stored at once; the button also takes over a field that is still being typed in
+            HStack(spacing: 10) {
+                Button("Сохранить") {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    saved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saved = false }
+                }
+                Text(saved ? "Сохранено ✓" : "Изменения сохраняются и сами")
+                    .font(.system(size: 11)).foregroundColor(saved ? .green : .secondary)
+            }
             row("Название") { CommitField(value: theme.name) { theme.name = String($0.prefix(40)) }.id(theme.id + "name") }
             row("Что летает") { words(\.particles, separator: " ", LyricsTheme.cleanParticles).frame(width: 150) }
             Text("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.").font(.system(size: 11)).foregroundColor(.secondary)
@@ -578,5 +589,6 @@ struct CommitField: View {
             .onChange(of: value) { text = $0 }
             .onChange(of: focused) { if !$0, text != value { commit(text) } }
             .onSubmit { if text != value { commit(text) } }
+            .onDisappear { if text != value { commit(text) } }
     }
 }
