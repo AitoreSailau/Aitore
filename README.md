@@ -1,6 +1,22 @@
 # Sabina
 
-A tiny macOS menu bar app that makes your MacBook trackpad vibrate while you type, and flashes the keyboard backlight.
+A macOS menu bar app that turns the notch into a Spotify player with karaoke, and makes your MacBook trackpad vibrate while you type.
+
+**[Гид на русском →](docs/GUIDE.md)**
+
+![Player on the lock screen](docs/lock.jpg)
+
+## Music
+
+- **Island** around the notch: hover for seek, previous/next, like, shuffle and repeat, with an equalizer of the real sound. Colours come from the cover; size, buttons and colours are configurable
+- **Karaoke** window with synced lyrics from [LRCLIB](https://lrclib.net): resize it by any edge, click a line to jump to it, make the background fully transparent
+- **Themes** for the lyrics: snow on the letters and Santa hats for New Year songs are built in, others can be described in words (needs your own AI key) or set up by hand
+- **Lock screen**: the cover and the lyrics while the Mac is locked and music plays. The window takes no input and leaves the password field open
+- **Voice assistant**: "включи альбом …", "play …", "another track". Needs your own Spotify Client ID; an OpenRouter or Anthropic key is optional
+
+![Lyrics](docs/lyrics.jpg)
+
+## Typing and trackpad
 
 - **Enter** – long, fading vibration
 - **Space** – a quick series of pulses (3 by default)
@@ -9,7 +25,7 @@ A tiny macOS menu bar app that makes your MacBook trackpad vibrate while you typ
 - **Pinch-to-zoom** – a click every few percent of zoom (and on two-finger double-tap smart zoom)
 - **Three-finger swipe** – a click (or any effect) once the fingers have travelled a few percent of the trackpad, in any direction; works whatever the system does with the gesture (Spaces, full-screen apps, Mission Control). Three, four, or both finger counts, and the threshold are configurable
 - Keyboard backlight goes off instantly on Enter/Space and fades back in smoothly
-- Everything is configurable in **⌨︎ → Settings…** (effect, strength, pulse count, gap, fade length, backlight, zoom step, per-feature on/off)
+- Everything is configurable in **⌨︎ → Настройки…** (effect, strength, pulse count, gap, fade length, backlight, zoom step, per-feature on/off)
 - **Updates itself** – checks GitHub Releases at launch and every 6 hours, installs a newer build and relaunches (switch off with **⌨︎ → Update automatically**)
 
 > MacBooks have no vibrating keyboard – the feedback comes from the trackpad's Taptic Engine.
@@ -22,21 +38,21 @@ A tiny macOS menu bar app that makes your MacBook trackpad vibrate while you typ
    If macOS says the app is damaged: `xattr -dr com.apple.quarantine /Applications/Sabina.app`
 4. Grant **System Settings → Privacy & Security → Input Monitoring** to Sabina, then relaunch it.
 
-Requires macOS 12+ and a MacBook with a Force Touch trackpad (2015 or newer).
+Requires macOS 12+ (the equalizer follows the real sound from macOS 14.2) and a MacBook with a Force Touch trackpad (2015 or newer).
 
 From the first release that has the updater (1.2) on, new versions install themselves. The app has to live somewhere you can write to (`/Applications` is fine) and must not be run straight from the downloaded zip.
 
 ## Build
 
 ```bash
-./build.sh          # universal app in ./build/Sabina.app (ad-hoc signed: no self-update)
+bash build.sh       # universal app in ./build/Sabina.app (ad-hoc signed: no self-update)
 ```
 
 Needs Xcode Command Line Tools (`xcode-select --install`).
 
 ### Releasing a new version
 
-Push a tag: `git tag v1.4 && git push origin v1.4`. GitHub Actions builds the app, sets its version to `1.4`, signs it and attaches `Sabina.zip` to a release. Running copies pick it up on their next check.
+Push a tag: `git tag v2.1 && git push origin v2.1`. GitHub Actions builds the app, sets its version to `2.1`, signs it and attaches `Sabina.zip` to a release. Running copies pick it up on their next check.
 
 ### Signing and the updater
 
@@ -51,11 +67,16 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 - Finger touches are detected through the same private `MultitouchSupport` framework (contact frames of the trackpad that owns the actuator). Swipes are recognised from the same finger frames (the centre of 3 or 4 fingers moving far enough), not from what macOS does with the gesture. Pinch-to-zoom uses a global `NSEvent` monitor for magnify gestures.
 - If there is no vibration on keys, the menu shows **Keys: no Input Monitoring access** – grant it to Sabina (and keep the app in `/Applications`, not in Downloads). Granting access while the app runs makes it restart itself.
 - Backlight uses the private `CoreBrightness` `KeyboardBrightnessClient`. It can break on any macOS update, and it will not work if the backlight is off.
+- The player on the lock screen uses private `SkyLight` window server spaces, because macOS keeps ordinary windows below the lock screen. It can stop working with any macOS update; unlocking is not affected.
+- The equalizer uses a Core Audio process tap on Spotify only, and only while music plays. Nothing is recorded.
+- Song title, artist, album and length go to LRCLIB to find lyrics. With an AI key, voice phrases, recent commands, the current track and theme descriptions go to that provider.
 - Private APIs mean this app can't be shipped on the App Store.
 
 ## По-русски
 
-Menu bar приложение для Mac: при печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню ⌨︎ → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v1.4 && git push origin v1.4`). Установка: скачай `Sabina.zip` из Releases, открой правым кликом → «Открыть» и дай доступ Input Monitoring.
+Подробный гид с картинками: **[docs/GUIDE.md](docs/GUIDE.md)**.
+
+Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню ⌨︎ → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Sabina.zip` из Releases, открой правым кликом → «Открыть» и дай доступ Input Monitoring.
 
 ## License
 
