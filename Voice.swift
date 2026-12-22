@@ -301,6 +301,52 @@ final class SpotifyAPI {
     }
 
     /// URI and display name of the best match. Liked songs and the user's own playlists come first.
+    /// Comparable form of a name: "Франк Синатра" and "Frank Sinatra", "Металлика" and "Metallica" come out alike
+    static func sound(_ name: String) -> String {
+        var s = (name.applyingTransform(.toLatin, reverse: false) ?? name)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        for (a, b) in [("ph", "f"), ("ck", "k"), ("x", "ks"), ("c", "k"), ("q", "k"), ("w", "v"), ("y", "i"), ("j", "i"), ("ei", "ai")] {
+            s = s.replacingOccurrences(of: a, with: b)
+        }
+        var out = ""
+        for ch in s where ch.isLetter || ch.isNumber { if ch != out.last { out.append(ch) } }
+        return out
+    }
+
+    /// The same name, allowing one different letter in five (case endings, spelling)
+    static func sameName(_ a: String, _ b: String) -> Bool {
+        let x = Array(sound(a)), y = Array(sound(b))
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        let allowed = min(x.count, y.count) / 5
+        guard abs(x.count - y.count) <= allowed else { return false }
+        var row = Array(0...y.count)
+        for i in 1...x.count {
+            var diag = row[0]
+            row[0] = i
+            for j in 1...y.count {
+                let up = row[j]
+                row[j] = min(up + 1, row[j - 1] + 1, diag + (x[i - 1] == y[j - 1] ? 0 : 1))
+                diag = up
+            }
+        }
+        return row[y.count] <= allowed
+    }
+
+    /// A bare name was said ("вруби Франк Синатра"): the artist, when it is really an artist's name and
+    /// not a song that some little-known artist happens to share its name with ("Numb")
+    static func artist(named query: String, artists: [[String: Any]], tracks: [[String: Any]]) -> [String: Any]? {
+        let cyrillic = { (s: String) in s.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil }
+        return artists.prefix(5).first { a in
+            guard let id = a["id"] as? String, let name = a["name"] as? String, a["uri"] is String,
+                  sameName(name, query) else { return false }
+            let own = tracks.prefix(10).filter { t in
+                (t["artists"] as? [[String: Any]])?.contains { $0["id"] as? String == id } ?? false
+            }.count
+            // Spotify itself linked the Russian spelling to a foreign name: it knows the artist well
+            return own >= 3 || (a["popularity"] as? Int ?? 0) >= 50 || (cyrillic(query) && !cyrillic(name))
+        }
+    }
+
     func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
         if kind == .liked {
             let play = { (id: String) in done("spotify:user:\(id):collection", "Любимые треки") }
@@ -313,11 +359,19 @@ final class SpotifyAPI {
             return
         }
         let search = {
-            let type = kind == .liked ? "track" : kind.rawValue
-            self.get("/search", [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: type),
-                                 URLQueryItem(name: "limit", value: "5")]) { json in
-                let items = ((json?[type + "s"] as? [String: Any])?["items"] as? [Any])?
-                    .compactMap { $0 as? [String: Any] } ?? []
+            let type = kind.rawValue
+            let bareName = kind == .track && own && !mine       // neither "песню" nor "артиста" was said
+            self.get("/search", [URLQueryItem(name: "q", value: query),
+                                 URLQueryItem(name: "type", value: bareName ? "artist,track" : type),
+                                 URLQueryItem(name: "limit", value: bareName ? "10" : "5")]) { json in
+                func list(_ t: String) -> [[String: Any]] {
+                    ((json?[t + "s"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                }
+                let items = list(type)
+                if bareName, let a = Self.artist(named: query, artists: list("artist"), tracks: items) {
+                    done(a["uri"] as? String, a["name"] as? String)
+                    return
+                }
                 guard let best = items.first, let uri = best["uri"] as? String else { done(nil, nil); return }
                 var name = best["name"] as? String ?? query
                 if let artists = best["artists"] as? [[String: Any]], let a = artists.first?["name"] as? String {
@@ -361,11 +415,31 @@ enum VoiceCommand: Equatable {
     /// mine: said "мой/my"; own: check the user's playlists first (no explicit kind was said)
     case play(SpotifyAPI.Kind, String, mine: Bool, own: Bool)
 
+    /// What was asked for last, for corrections such as "нет, артиста"
+    struct Last: Equatable {
+        let query: String
+        let kind: SpotifyAPI.Kind
+    }
+
     /// Understands Russian and English phrases
-    static func parse(_ phrase: String) -> VoiceCommand? {
+    static func parse(_ phrase: String, last: Last? = nil) -> VoiceCommand? {
         var t = " " + phrase.lowercased().replacingOccurrences(of: "ё", with: "е")
             .components(separatedBy: CharacterSet.punctuationCharacters).joined() + " "
         func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        // "нет, я имел в виду артиста …": only what follows is the request
+        var correction = false
+        for m in [" имел в виду ", " имела в виду ", " имею в виду ", " имел ввиду ", " имела ввиду ", " имею ввиду ",
+                  " хотел сказать ", " хотела сказать ", " в смысле ", " i meant ", " i mean "] {
+            if let r = t.range(of: m, options: .backwards) { t = " " + t[r.upperBound...]; correction = true; break }
+        }
+        // "не песню, а артиста"
+        let kindWord = "(песню|трек|альбом|плейлист|артиста|группу|исполнителя|song|track|album|playlist|artist)"
+        if let r = t.range(of: "^ (нет |no )?(не|not) (the )?\(kindWord) (а |but )?(the )?", options: .regularExpression) {
+            t = " " + t[r.upperBound...]; correction = true
+        } else if let r = t.range(of: "^ (нет|no) (?=(.* )?\(kindWord) )", options: .regularExpression) {
+            t = " " + t[r.upperBound...]; correction = true
+        }
+        if t == " " { return nil }
         // The user's liked songs
         if has([" любимые трек", " любимые песн", " любимую музык", " мои лайк", " лайкнут", " понравивш", " избранн",
                 " liked songs", " my likes", " favorite songs", " favourite songs", " favorite tracks", " favourite tracks"]) {
@@ -414,7 +488,16 @@ enum VoiceCommand: Equatable {
                 break outer
             }
         }
+        if correction { t = t.replacingOccurrences(of: " именно ", with: " ") }
         let q = t.split(separator: " ").joined(separator: " ")
+        if let last = last, !mine {
+            // "нет, артиста": the same name again, as another kind
+            if q.isEmpty, explicitKind, correction || kind != .track { return .play(kind, last.query, mine: false, own: false) }
+            // "нет, я имел в виду Франк Синатра" after a song of that name: the artist, and the other way round
+            if correction, !explicitKind, SpotifyAPI.sameName(q, last.query) {
+                return .play(last.kind == .artist ? .track : .artist, q, mine: false, own: false)
+            }
+        }
         // No "песню/альбом/…": a name of one of the user's playlists wins over a song search
         return q.isEmpty ? nil : .play(kind, q, mine: mine, own: mine || !explicitKind)
     }
@@ -425,7 +508,7 @@ enum VoiceCommand: Equatable {
 
 /// With the user's Anthropic API key, the phrase goes to Claude Haiku 5.5, which turns it into a
 /// command and a short reply ("поставь что-нибудь бодрое", "что сейчас играет?"). Without a key the
-/// local parser above is used. Only the phrase and the current track's name go to the API.
+/// local parser above is used. The phrase, the last few commands and the current track's name go to the API.
 final class ClaudeBrain {
     static let shared = ClaudeBrain()
     static let model = "claude-haiku-5-5"
@@ -482,6 +565,13 @@ final class ClaudeBrain {
     albums and songs. mine is true when the user means their own playlist ("мой плейлист …"). For a \
     mood or genre ("что-нибудь бодрое", "music for studying") use kind playlist with a good search \
     query. For other actions set kind to track, query to "" and mine to false.
+    A bare name of a singer or band ("вруби Франк Синатра", "Rammstein") means the artist: kind artist. \
+    A bare title of a well-known song means kind track. When you can't tell, kind is unclear. Write \
+    names in query in their original spelling and basic form ("Франка Синатру" is "Frank Sinatra").
+    Earlier commands, if given, show what the user asked and what happened. Use them to understand \
+    corrections and references: "нет, я имел в виду артиста", "не то", "его альбом", "ещё раз". In a \
+    correction, never put words like "нет, я имел в виду" into query, and don't repeat the choice \
+    that was wrong.
     reply: at most 70 characters, in the language the user spoke, friendly and plain, no emoji. \
     For play, say what you are turning on. For questions about the current track or music, answer \
     in reply with action none. If the request has nothing to do with music, answer briefly with none.
@@ -491,7 +581,7 @@ final class ClaudeBrain {
         "type": "object",
         "properties": [
             "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "another", "none"]],
-            "kind": ["type": "string", "enum": ["track", "album", "playlist", "artist", "liked"]],
+            "kind": ["type": "string", "enum": ["track", "album", "playlist", "artist", "liked", "unclear"]],
             "query": ["type": "string"],
             "mine": ["type": "boolean"],
             "reply": ["type": "string"],
@@ -507,9 +597,10 @@ final class ClaudeBrain {
     static let freeModels = ["z-ai/glm-5.3:free", "nvidia/nemotron-3.5-super-vl:free", "google/gemma-4-31b-it:free"]
 
     /// done(nil) when the API could not be reached or answered badly: the caller falls back to the local parser
-    func interpret(_ phrase: String, nowPlaying: String, done: @escaping (Answer?, String?) -> Void) {
+    func interpret(_ phrase: String, nowPlaying: String, earlier: [String], done: @escaping (Answer?, String?) -> Void) {
         guard let key = apiKey else { done(nil, nil); return }
-        let user = "Now playing: \(nowPlaying.isEmpty ? "nothing" : nowPlaying)\nPhrase: \(phrase)"
+        let past = earlier.isEmpty ? "" : "Earlier commands, oldest first:\n" + earlier.map { "- " + $0 }.joined(separator: "\n") + "\n\n"
+        let user = past + "Now playing: \(nowPlaying.isEmpty ? "nothing" : nowPlaying)\nPhrase: \(phrase)"
         let openRouter = isOpenRouter
         var req: URLRequest
         let body: [String: Any]
@@ -569,9 +660,10 @@ final class ClaudeBrain {
                 let query = (out["query"] as? String) ?? ""
                 let kind = SpotifyAPI.Kind(rawValue: out["kind"] as? String ?? "track") ?? .track
                 let mine = out["mine"] as? Bool ?? false
+                let unclear = out["kind"] as? String == "unclear"        // Spotify's search results decide
                 let cmd: VoiceCommand?
                 switch action {
-                case "play": cmd = (query.isEmpty && kind != .liked) ? nil : .play(kind, query, mine: mine, own: mine)
+                case "play": cmd = (query.isEmpty && kind != .liked) ? nil : .play(kind, query, mine: mine, own: mine || unclear)
                 case "pause": cmd = .pause
                 case "resume": cmd = .resume
                 case "next": cmd = .next
@@ -609,6 +701,20 @@ final class VoiceAssistant: ObservableObject {
     private var startedAt = Date()
     private var finishing = false
     private var statusTimer: Timer?
+
+    // Short memory: the last commands with what came of them. Kept only while the app runs.
+    private var memory: [(at: Date, text: String)] = []
+    private var last: (at: Date, what: VoiceCommand.Last)?
+    private var phrase = ""
+    private static let memorySize = 6, memoryAge: TimeInterval = 15 * 60
+
+    private func remember(_ outcome: String) {
+        memory.append((Date(), "\"\(phrase)\" -> \(outcome)"))
+        memory = memory.suffix(Self.memorySize)
+    }
+    private var earlier: [String] {
+        memory.filter { Date().timeIntervalSince($0.at) < Self.memoryAge }.map { $0.text }
+    }
 
     init(spotify: Spotify) { self.spotify = spotify }
 
@@ -733,11 +839,12 @@ final class VoiceAssistant: ObservableObject {
         cleanup()
         guard !phrase.isEmpty else { Self.sound("Funk"); show("Ничего не услышал"); return }
         Self.sound("Pop")                                    // heard you
+        self.phrase = phrase
         let brain = ClaudeBrain.shared
         guard brain.isOn else { runLocal(phrase); return }
         show("Думаю…", keep: true)
         let playing = spotify.title.isEmpty ? "" : "\(spotify.title) — \(spotify.artist)"
-        brain.interpret(phrase, nowPlaying: playing) { [weak self] answer, error in
+        brain.interpret(phrase, nowPlaying: playing, earlier: earlier) { [weak self] answer, error in
             guard let self = self else { return }
             guard let a = answer else {
                 // Claude unreachable or misconfigured: the local parser still works
@@ -745,12 +852,14 @@ final class VoiceAssistant: ObservableObject {
                 return
             }
             if let cmd = a.command { self.run(cmd, reply: a.reply) }
-            else { self.show(a.reply.isEmpty ? "Не понял: \(phrase)" : a.reply, seconds: 6) }
+            else { self.remember("answered: \(a.reply)"); self.show(a.reply.isEmpty ? "Не понял: \(phrase)" : a.reply, seconds: 6) }
         }
     }
 
     private func runLocal(_ phrase: String, note: String? = nil) {
-        guard let cmd = VoiceCommand.parse(phrase) else {
+        let recent = last.flatMap { Date().timeIntervalSince($0.at) < Self.memoryAge ? $0.what : nil }
+        guard let cmd = VoiceCommand.parse(phrase, last: recent) else {
+            remember("not understood")
             Self.sound("Funk"); show(note.map { "Claude: \($0)" } ?? "Не понял: \(phrase)"); return
         }
         run(cmd)
@@ -758,11 +867,11 @@ final class VoiceAssistant: ObservableObject {
 
     private func run(_ cmd: VoiceCommand, reply: String? = nil) {
         switch cmd {
-        case .pause: if spotify.playing { spotify.playPause() }; show(reply ?? "Пауза")
-        case .resume: if !spotify.playing { spotify.playPause() }; show(reply ?? "Играю")
-        case .next: spotify.next(); show(reply ?? "Следующий трек")
-        case .previous: spotify.previous(); show(reply ?? "Предыдущий трек")
-        case .like: spotify.like(); show(reply ?? "Лайк")
+        case .pause: if spotify.playing { spotify.playPause() }; remember("paused"); show(reply ?? "Пауза")
+        case .resume: if !spotify.playing { spotify.playPause() }; remember("resumed"); show(reply ?? "Играю")
+        case .next: spotify.next(); remember("next track"); show(reply ?? "Следующий трек")
+        case .previous: spotify.previous(); remember("previous track"); show(reply ?? "Предыдущий трек")
+        case .like: spotify.like(); remember("liked \(spotify.title)"); show(reply ?? "Лайк")
         case .another(let scope):
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
@@ -776,6 +885,7 @@ final class VoiceAssistant: ObservableObject {
                 guard let self = self else { return }
                 guard let uri = uri else { Self.sound("Funk"); self.show("Не нашёл другого трека"); return }
                 self.spotify.play(uri: uri)
+                self.remember("played another track: \(name ?? "")")
                 self.show("Включаю " + (name ?? "другой трек"), seconds: 4)
             }
         case .play(let kind, let q, let mine, let own):
@@ -786,10 +896,17 @@ final class VoiceAssistant: ObservableObject {
             show("Ищу: \(q)…", keep: true)
             api.find(kind, q, mine: mine, own: own) { [weak self] uri, name in
                 guard let self = self else { return }
-                guard let uri = uri else { Self.sound("Funk"); self.show("Не нашёл: \(q)"); return }
+                guard let uri = uri else {
+                    self.remember("found nothing for \(kind.rawValue) \"\(q)\"")
+                    Self.sound("Funk"); self.show("Не нашёл: \(q)"); return
+                }
                 self.spotify.play(uri: uri)
+                // A bare name may have turned out to be an artist or an own playlist
+                let found = uri.split(separator: ":").dropFirst().first.flatMap { SpotifyAPI.Kind(rawValue: String($0)) } ?? kind
+                self.last = (Date(), VoiceCommand.Last(query: q, kind: found))
+                self.remember("played \(found.rawValue) \"\(name ?? q)\"")
                 let what: String
-                switch kind {
+                switch found {
                 case .album: what = "альбом"
                 case .playlist: what = "плейлист"
                 case .artist: what = "артиста"
