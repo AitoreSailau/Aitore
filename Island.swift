@@ -81,6 +81,23 @@ final class IslandPrefs: ObservableObject {
         ($0, (d.object(forKey: "islandButton.\($0.rawValue)") as? Int).flatMap(IslandButton.Side.init) ?? $0.defaultSide)
     })
 
+    /// Colours from the cover
+    @Published var barColors = BarColors(rawValue: d.object(forKey: "barColors") as? Int ?? BarColors.gradient.rawValue) ?? .gradient {
+        didSet { Self.d.set(barColors.rawValue, forKey: "barColors") }
+    }
+    @Published var barsFlow = d.object(forKey: "barsFlow") as? Bool ?? true { didSet { Self.d.set(barsFlow, forKey: "barsFlow") } }
+    @Published var flowAll = d.bool(forKey: "flowAll") { didSet { Self.d.set(flowAll, forKey: "flowAll") } }
+    @Published var flowSpeed = int("flowSpeed", 40, 0...100) { didSet { Self.d.set(flowSpeed, forKey: "flowSpeed") } }
+    private var round: Double { 16 - 0.13 * Double(flowSpeed) }
+
+    func barStyle(_ s: Spotify) -> BarStyle {
+        BarStyle(colors: barColors, palette: s.palette, round: barsFlow && s.playing ? round : nil)
+    }
+    /// nil: buttons, progress bar and lyrics background keep the one accent colour
+    func flow(_ s: Spotify) -> FlowStyle? {
+        flowAll ? FlowStyle(palette: s.palette, round: s.playing ? round : nil) : nil
+    }
+
     func side(_ b: IslandButton) -> IslandButton.Side { sides[b] ?? b.defaultSide }
     func setSide(_ b: IslandButton, _ s: IslandButton.Side) {
         sides[b] = s
@@ -90,6 +107,7 @@ final class IslandPrefs: ObservableObject {
 
     func reset() {
         ear = 40; extra = 0; width = 420; height = 178; buttonScale = 100
+        barColors = .gradient; barsFlow = true; flowAll = false; flowSpeed = 40
         IslandButton.allCases.forEach { setSide($0, $0.defaultSide) }
     }
 
@@ -128,6 +146,7 @@ final class Spotify: ObservableObject {
     @Published private(set) var shuffling = false
     @Published private(set) var likedPressed = false      // Spotify does not report likes: only what we pressed for this track
     @Published private(set) var accent = Color(red: 0.11, green: 0.73, blue: 0.33)   // taken from the artwork
+    @Published private(set) var palette: [NSColor] = [NSColor(deviceRed: 0.11, green: 0.73, blue: 0.33, alpha: 1)]   // up to 6, accent first
     @Published private(set) var trackKey = 0              // changes with every track: drives the change animation
     @Published private(set) var forward = true            // direction of the change animation
     private var pendingID = ""
@@ -230,14 +249,14 @@ final class Spotify: ObservableObject {
         let id = f[3], name = f[1], by = f[2], url = f[8]
         commitTimer?.invalidate()
         commitTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
-            self?.commit(id: id, title: name, artist: by, url: url, image: nil, color: nil)
+            self?.commit(id: id, title: name, artist: by, url: url, image: nil, colors: nil)
         }
-        loadArtwork(url) { [weak self] img, color in
-            self?.commit(id: id, title: name, artist: by, url: url, image: img, color: color)
+        loadArtwork(url) { [weak self] img, colors in
+            self?.commit(id: id, title: name, artist: by, url: url, image: img, colors: colors)
         }
     }
 
-    private func commit(id: String, title name: String, artist by: String, url: String, image: NSImage?, color: Color?) {
+    private func commit(id: String, title name: String, artist by: String, url: String, image: NSImage?, colors: [NSColor]?) {
         guard pendingID == id else { return }
         commitTimer?.invalidate(); commitTimer = nil
         pendingID = ""
@@ -249,52 +268,59 @@ final class Spotify: ObservableObject {
             likedPressed = false
             if image != nil || url != artworkURL { artwork = image }
             artworkURL = url
-            if let c = color { accent = c }
+            if let c = colors { setColors(c) }
             trackKey += 1
         }
         // A late artwork still replaces the placeholder
         if image == nil {
-            loadArtwork(url) { [weak self] img, color in
+            loadArtwork(url) { [weak self] img, colors in
                 guard let self = self, self.trackID == id, self.artwork == nil, let img = img else { return }
                 withAnimation(.easeInOut(duration: 0.35)) {
                     self.artwork = img
-                    if let c = color { self.accent = c }
+                    if let c = colors { self.setColors(c) }
                 }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.forward = true }
     }
 
-    private var artworkCache: [String: (NSImage, Color)] = [:]
+    private func setColors(_ c: [NSColor]) {
+        palette = c
+        accent = Color(c[0])
+    }
 
-    private func loadArtwork(_ url: String, done: @escaping (NSImage?, Color?) -> Void) {
+    private var artworkCache: [String: (NSImage, [NSColor])] = [:]
+
+    private func loadArtwork(_ url: String, done: @escaping (NSImage?, [NSColor]?) -> Void) {
         if let c = artworkCache[url] { done(c.0, c.1); return }
         guard let u = URL(string: url), u.scheme == "https" else { done(nil, nil); return }
         URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
             let img = data.flatMap { NSImage(data: $0) }
-            let color = img.map { Spotify.accentColor(of: $0) }
+            let colors = img.map { Spotify.palette(of: $0) }
             DispatchQueue.main.async {
-                if let i = img, let c = color {
+                if let i = img, let c = colors {
                     if (self?.artworkCache.count ?? 0) > 20 { self?.artworkCache.removeAll() }
                     self?.artworkCache[url] = (i, c)
                 }
-                done(img, color)
+                done(img, colors)
             }
         }.resume()
     }
 
-    /// The most vivid colour of the artwork, made bright enough to glow on black
-    static func accentColor(of image: NSImage) -> Color {
-        let side = 32, bins = 24
+    /// The most vivid colours of the artwork, strongest first, made bright enough to glow on black.
+    /// The others must differ clearly in hue and cover a fair part of what the first does.
+    static func palette(of image: NSImage) -> [NSColor] {
+        let side = 64, bins = 24        // fine enough for thin coloured lettering (In Rainbows)
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let _ = Optional(ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))),
-              let data = ctx.data else { return Color(red: 0.11, green: 0.73, blue: 0.33) }
+              let data = ctx.data else { return [NSColor(deviceRed: 0.11, green: 0.73, blue: 0.33, alpha: 1)] }
         let px = data.assumingMemoryBound(to: UInt8.self)
         // Sorted by hue and never averaged across hues: red and green stripes must not give orange
         var sums = [(r: CGFloat, g: CGFloat, b: CGFloat, w: CGFloat)](repeating: (0, 0, 0, 0), count: bins)
+        var clear = [Int](repeating: 0, count: bins)        // points that are plainly of this hue
         for i in 0..<(side * side) {
             let r = CGFloat(px[i * 4]) / 255, g = CGFloat(px[i * 4 + 1]) / 255, b = CGFloat(px[i * 4 + 2]) / 255
             let mx = max(r, g, b), d = mx - min(r, g, b)
@@ -304,19 +330,43 @@ final class Spotify: ObservableObject {
             var h = mx == r ? (g - b) / d : mx == g ? 2 + (b - r) / d : 4 + (r - g) / d
             if h < 0 { h += 6 }
             let k = min(bins - 1, Int(h / 6 * CGFloat(bins)))
+            if sat > 0.35, mx > 0.4 { clear[k] += 1 }
             sums[k].r += r * w; sums[k].g += g * w; sums[k].b += b * w; sums[k].w += w
         }
-        // The strongest hue together with its neighbours (a colour may lie on a border)
+        // A hue together with its neighbours (a colour may lie on a border), without bins already used
         func near(_ i: Int) -> [Int] { [(i + bins - 1) % bins, i, (i + 1) % bins] }
-        func weight(_ i: Int) -> CGFloat { near(i).reduce(0) { $0 + sums[$1].w } }
+        func distance(_ a: Int, _ b: Int) -> Int { min(abs(a - b), bins - abs(a - b)) }
+        var used = Set<Int>(), taken: [Int] = [], out: [NSColor] = []
+        func weight(_ i: Int) -> CGFloat { near(i).reduce(0) { $0 + (used.contains($1) ? 0 : sums[$1].w) } }
+        func count(_ i: Int) -> Int { near(i).reduce(0) { $0 + (used.contains($1) ? 0 : clear[$1]) } }
+        func take(_ i: Int) {
+            let group = near(i).filter { !used.contains($0) }, total = weight(i)
+            let c = group.reduce((r: CGFloat(0), g: CGFloat(0), b: CGFloat(0))) { ($0.r + sums[$1].r, $0.g + sums[$1].g, $0.b + sums[$1].b) }
+            taken.append(i); used.formUnion(group)
+            var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 0
+            NSColor(deviceRed: c.r / total, green: c.g / total, blue: c.b / total, alpha: 1).getHue(&h, saturation: &sat, brightness: &br, alpha: &a)
+            guard sat >= 0.15 else { return }
+            out.append(NSColor(deviceHue: h, saturation: min(max(sat, 0.55), 0.9), brightness: max(br, 0.9), alpha: 1))
+        }
+        let least = 0.003 * CGFloat(side * side)
         let best = (0..<bins).max { weight($0) < weight($1) }!
-        let total = weight(best)
-        if total < 0.003 * CGFloat(side * side) { return Color(white: 0.9) }    // black-and-white cover: white bars
-        let c = near(best).reduce((r: CGFloat(0), g: CGFloat(0), b: CGFloat(0))) { ($0.r + sums[$1].r, $0.g + sums[$1].g, $0.b + sums[$1].b) }
-        var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 0
-        NSColor(deviceRed: c.r / total, green: c.g / total, blue: c.b / total, alpha: 1).getHue(&h, saturation: &sat, brightness: &br, alpha: &a)
-        if sat < 0.15 { return Color(white: 0.9) }
-        return Color(NSColor(hue: h, saturation: min(max(sat, 0.55), 0.9), brightness: max(br, 0.9), alpha: 1))
+        let strongest = weight(best)
+        if strongest >= least { take(best) }
+        if !out.isEmpty {
+            func free() -> [Int] { (0..<bins).filter { i in !taken.contains { distance($0, i) < 2 } } }
+            // Every hue with at least one in 25 of the clearly coloured points: thin lettering counts, stray points don't
+            let all = clear.reduce(0, +)
+            while out.count < 6, let i = free().max(by: { count($0) < count($1) }), count(i) >= max(all / 25, 8) { take(i) }
+            // A dark or pale cover has no such points: its second colour by weight, if it is another colour
+            if out.count == 1, let i = free().filter({ distance($0, best) > 2 }).max(by: { weight($0) < weight($1) }),
+               weight(i) >= max(least, strongest * 0.05) { take(i) }
+        }
+        // The strongest first, the others around the colour wheel from it: gradients run like a rainbow
+        if let first = out.first {
+            let turn = { (c: NSColor) -> CGFloat in let d = c.hueComponent - first.hueComponent; return d < 0 ? d + 1 : d }
+            out = [first] + out.dropFirst().sorted { turn($0) < turn($1) }
+        }
+        return out.isEmpty ? [NSColor(deviceRed: 0.9, green: 0.9, blue: 0.9, alpha: 1)] : out       // black-and-white cover
     }
 
     @discardableResult
@@ -746,8 +796,20 @@ final class BarsNSView: NSView {
     private var bars: [CALayer] = []
     var count = 5 { didSet { if count != oldValue { rebuild() } } }
     var barWidth: CGFloat = 3 { didSet { layoutBars() } }
-    var color: CGColor = NSColor.systemGreen.cgColor {
-        didSet { bars.forEach { $0.backgroundColor = color } }
+    var style = BarStyle() { didSet { if style != oldValue { colorBars() } } }
+    private func colorBars() {
+        for (i, l) in bars.enumerated() {
+            let c = style.colors(bar: i, of: bars.count)
+            l.backgroundColor = c[0]
+            l.removeAnimation(forKey: "flow")
+            guard c.count > 1, let round = style.round else { continue }
+            let a = CAKeyframeAnimation(keyPath: "backgroundColor")
+            a.values = c
+            a.duration = round
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            l.add(a, forKey: "flow")
+        }
     }
     private var heights: [Float] = []
 
@@ -764,11 +826,11 @@ final class BarsNSView: NSView {
         bars.forEach { $0.removeFromSuperlayer() }
         bars = (0..<count).map { _ in
             let l = CALayer()
-            l.backgroundColor = color
             layer?.addSublayer(l)
             return l
         }
         heights = [Float](repeating: 0, count: count)
+        colorBars()
         layoutBars()
     }
 
@@ -830,7 +892,7 @@ final class BarsNSView: NSView {
 
 struct Bars: NSViewRepresentable {
     let hub: LevelsHub
-    var color: Color
+    var style: BarStyle
     let count: Int
     let width: CGFloat
     let height: CGFloat
@@ -839,7 +901,7 @@ struct Bars: NSViewRepresentable {
         let v = BarsNSView(frame: .zero)
         v.count = count
         v.barWidth = width
-        v.color = NSColor(color).cgColor
+        v.style = style
         hub.add(v)
         return v
     }
@@ -847,10 +909,9 @@ struct Bars: NSViewRepresentable {
     func updateNSView(_ v: BarsNSView, context: Context) {
         v.count = count
         v.barWidth = width
-        let c = NSColor(color).cgColor
-        if v.color != c {
+        if v.style != style {
             CATransaction.begin(); CATransaction.setAnimationDuration(0.4)
-            v.color = c
+            v.style = style
             CATransaction.commit()
         }
     }
@@ -885,12 +946,15 @@ struct IconButton: View {
     var size: CGFloat = 15
     var tint: Color = .white
     var scale: CGFloat = 1
+    var flow: FlowStyle?          // instead of the tint
+    var phase = 0.0
+    var dim = 1.0
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
             // The tint is masked by the symbol: inside a button macOS draws "repeat" white, whatever its colour
-            tint
+            Group { if let f = flow { FlowView(style: f, phase: phase, span: 0.12).opacity(dim) } else { tint } }
                 .frame(width: (size + 18) * scale, height: (size + 14) * scale)
                 .mask(Image(systemName: symbol).font(.system(size: size * scale, weight: .semibold)))
                 .background(Circle().fill(tint.opacity(hover ? 0.16 : 0)))
@@ -931,6 +995,7 @@ struct VoiceRow: View {
 struct LyricsButton: View {
     let color: Color
     var scale: CGFloat = 1
+    var flow: FlowStyle?
     let action: () -> Void
     @State private var hover = false
     var body: some View {
@@ -938,8 +1003,14 @@ struct LyricsButton: View {
             Text("TT")
                 .font(.system(size: 12 * scale, weight: .heavy, design: .rounded))
                 .tracking(-0.5)
-                .foregroundColor(color)
+                .foregroundColor(flow == nil ? color : .clear)
                 .frame(width: 32 * scale, height: 28 * scale)
+                .overlay {
+                    if let f = flow {
+                        FlowView(style: f, phase: 0.08, span: 0.12)
+                            .mask(Text("TT").font(.system(size: 12 * scale, weight: .heavy, design: .rounded)).tracking(-0.5))
+                    }
+                }
                 .background(Circle().fill(color.opacity(hover ? 0.16 : 0)))
                 .contentShape(Rectangle())
         }
@@ -951,6 +1022,7 @@ struct LyricsButton: View {
 
 struct ProgressBar: View {
     @ObservedObject var spotify: Spotify
+    var flow: FlowStyle?
     @State private var dragValue: Double?
 
     var body: some View {
@@ -962,7 +1034,8 @@ struct ProgressBar: View {
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Capsule().fill(spotify.accent.opacity(0.22))
-                        Capsule().fill(spotify.accent).frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
+                        Group { if let f = flow { FlowView(style: f).clipShape(Capsule()) } else { Capsule().fill(spotify.accent) } }
+                            .frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
                     }
                     .frame(height: dragValue == nil ? 4 : 6)
                     .frame(maxHeight: .infinity)
@@ -1047,7 +1120,7 @@ struct IslandView: View {
                     .transition(change)
             }
             Spacer()
-            Bars(hub: model.hub, color: spotify.accent, count: 5, width: 2.5, height: h - 14)
+            Bars(hub: model.hub, style: prefs.barStyle(spotify), count: 5, width: 2.5, height: h - 14)
                 .frame(width: Bars.size(count: 5, width: 2.5, height: 0).width, height: h - 14)
                 .padding(.trailing, 2)
         }
@@ -1056,21 +1129,22 @@ struct IslandView: View {
     }
 
     @ViewBuilder private func button(_ b: IslandButton) -> some View {
-        let on = spotify.accent, off = spotify.accent.opacity(0.4), s = prefs.scale
+        let on = spotify.accent, off = spotify.accent.opacity(0.4), s = prefs.scale, f = prefs.flow(spotify)
+        let phase = Double(IslandButton.allCases.firstIndex(of: b) ?? 0) * 0.08 + (prefs.side(b) == .right ? 0.5 : 0)
         switch b {
         case .like:
             IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
-                       tint: spotify.likedPressed ? on : off, scale: s) { spotify.like() }
+                       tint: spotify.likedPressed ? on : off, scale: s, flow: f, phase: phase, dim: spotify.likedPressed ? 1 : 0.4) { spotify.like() }
         case .lyrics:
-            LyricsButton(color: on, scale: s) { model.lyricsWindow.toggle() }
+            LyricsButton(color: on, scale: s, flow: f) { model.lyricsWindow.toggle() }
         case .voice:
             IconButton(symbol: voice.listening ? "mic.fill" : "mic", size: 13,
-                       tint: voice.listening ? on : off, scale: s) { voice.toggle() }
+                       tint: voice.listening ? on : off, scale: s, flow: f, phase: phase, dim: voice.listening ? 1 : 0.4) { voice.toggle() }
                 .help("Голосовая команда: «включи альбом …»")
         case .shuffle:
-            IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? on : off, scale: s) { spotify.toggleShuffle() }
+            IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? on : off, scale: s, flow: f, phase: phase, dim: spotify.shuffling ? 1 : 0.4) { spotify.toggleShuffle() }
         case .loop:
-            IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? on : off, scale: s) { spotify.toggleRepeat() }
+            IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? on : off, scale: s, flow: f, phase: phase, dim: spotify.repeating ? 1 : 0.4) { spotify.toggleRepeat() }
         }
     }
 
@@ -1103,13 +1177,13 @@ struct IslandView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
-                Bars(hub: model.hub, color: spotify.accent, count: 6, width: 3.5, height: 26)
+                Bars(hub: model.hub, style: prefs.barStyle(spotify), count: 6, width: 3.5, height: 26)
                     .frame(width: Bars.size(count: 6, width: 3.5, height: 0).width, height: 26)
             }
             if voice.listening || !voice.status.isEmpty {
                 VoiceRow(voice: voice, color: spotify.accent)
             } else {
-                ProgressBar(spotify: spotify)
+                ProgressBar(spotify: spotify, flow: prefs.flow(spotify))
             }
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {
@@ -1119,12 +1193,12 @@ struct IslandView: View {
                     ForEach(prefs.buttons(.right), id: \.self) { button($0) }
                 }
                 HStack(spacing: 10) {
-                    IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent, scale: s) { spotify.previous() }
-                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent, scale: s) {
+                    IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.35) { spotify.previous() }
+                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.45) {
                         spotify.playPause(); model.update()
                     }
                     .frame(width: 44 * s)
-                    IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent, scale: s) { spotify.next() }
+                    IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.55) { spotify.next() }
                 }
             }
         }

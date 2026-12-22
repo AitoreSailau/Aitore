@@ -38,6 +38,11 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
             }
         }
     }
+    /// Snow lying on the letters, along the foot of the line, or both
+    enum TextSnow: String, Codable, CaseIterable {
+        case none, top, under, both
+        var title: String { ["Нет", "На буквах", "Под строкой", "И там и там"][Self.allCases.firstIndex(of: self)!] }
+    }
     struct Decoration: Codable, Equatable {
         var emoji: String
         var corner: Corner
@@ -58,20 +63,59 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     var speed = 35.0            // 0...100
     var size = 16.0             // points
     var decorations: [Decoration] = []
+    var textSnow = TextSnow.none
+    var textSnowAmount = 60.0   // 0...100
+    var groundSnow = 0.0        // 0...100, a drift along the bottom of the window
+    /// On some letters: "santa" is a drawn Santa hat, anything else an emoji, empty nothing
+    var letterHat = ""
+    var letterHatAmount = 35.0  // 0...100
+    static let santa = "santa"
+    var dressesLetters: Bool { (textSnow != .none && textSnowAmount > 0) || (!letterHat.isEmpty && letterHatAmount > 0) }
     /// "#RRGGBB", empty: the usual colour
     var textColor = ""
     var glowColor = ""
     var backgroundColor = ""
     var face = Face.rounded
 
+    init() {}
+
+    init(id: String, name: String, keywords: [String], particles: [String], amount: Double, speed: Double, size: Double, decorations: [Decoration]) {
+        self.id = id; self.name = name; self.keywords = keywords; self.particles = particles
+        self.amount = amount; self.speed = speed; self.size = size; self.decorations = decorations
+    }
+
+    /// Themes saved by an older version lack the newer fields: those get their defaults
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func get<T: Decodable>(_ k: CodingKeys, _ into: WritableKeyPath<LyricsTheme, T>) {
+            if let v = try? c.decode(T.self, forKey: k) { self[keyPath: into] = v }
+        }
+        id = try c.decode(String.self, forKey: .id)
+        if id == Self.newYearID { self = .newYear }
+        get(.name, \.name); get(.enabled, \.enabled); get(.keywords, \.keywords); get(.allSongs, \.allSongs)
+        get(.particles, \.particles); get(.motion, \.motion); get(.layer, \.layer); get(.amount, \.amount)
+        get(.speed, \.speed); get(.size, \.size); get(.decorations, \.decorations)
+        get(.textColor, \.textColor); get(.glowColor, \.glowColor); get(.backgroundColor, \.backgroundColor); get(.face, \.face)
+        get(.textSnow, \.textSnow); get(.textSnowAmount, \.textSnowAmount); get(.groundSnow, \.groundSnow)
+        get(.letterHat, \.letterHat); get(.letterHatAmount, \.letterHatAmount)
+        // The first New Year theme had only flakes, and many of them
+        if id == Self.newYearID, !c.contains(.textSnow), amount == 70 { amount = Self.newYear.amount }
+    }
+
     static let newYearID = "newyear"
-    static let newYear = LyricsTheme(
+    static let newYear: LyricsTheme = {
+        var t = LyricsTheme(
         id: newYearID, name: "Новый год",
         keywords: ["новый год", "нового года", "новым годом", "новогодн", "рождеств", "дед мороз", "елочк", "снегуроч",
                    "три белых коня", "если снежинка", "christmas", "xmas", "new year", "santa", "jingle bell", "let it snow",
                    "feliz navidad", "silent night", "carol of the bells", "winter wonderland", "mistletoe", "rudolph"],
-        particles: ["*", "*", "❄️"], amount: 70, speed: 25, size: 12,
+        particles: ["*", "*", "❄️"], amount: 25, speed: 25, size: 12,
         decorations: [Decoration(emoji: "🎄", corner: .bottomRight, size: 64), Decoration(emoji: "🎁", corner: .bottomLeft, size: 34)])
+        t.textSnow = .top
+        t.groundSnow = 30
+        t.letterHat = santa
+        return t
+    }()
 
     // MARK: Matching
 
@@ -113,6 +157,11 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
         Array(list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.map { String($0.prefix(2)) }.prefix(6))
     }
 
+    static func cleanHat(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.lowercased() == santa ? santa : String(t.prefix(1))
+    }
+
     static func cleanKeywords(_ list: [String]) -> [String] {
         var seen = Set<String>()
         return Array(list.map { normal($0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -131,6 +180,11 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
         if let m = (j["motion"] as? String).flatMap(Motion.init) { motion = m }
         if let l = (j["layer"] as? String).flatMap(Layer.init) { layer = l }
         if let f = (j["face"] as? String).flatMap(Face.init) { face = f }
+        if let v = (j["textSnow"] as? String).flatMap(TextSnow.init) { textSnow = v }
+        if let v = num("textSnowAmount", 0...100) { textSnowAmount = v }
+        if let v = num("groundSnow", 0...100) { groundSnow = v }
+        if let h = j["letterHat"] as? String { letterHat = Self.cleanHat(h) }
+        if let v = num("letterHatAmount", 0...100) { letterHatAmount = v }
         if let v = num("amount", 0...100) { amount = v }
         if let v = num("speed", 0...100) { speed = v }
         if let v = num("size", 6...60) { size = v }
@@ -166,6 +220,8 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
                 "properties": ["emoji": str, "corner": one(Corner.allCases.map { $0.rawValue }), "size": num],
                 "required": ["emoji", "corner", "size"], "additionalProperties": false,
             ] as [String: Any]],
+            "textSnow": one(TextSnow.allCases.map { $0.rawValue }), "textSnowAmount": num, "groundSnow": num,
+            "letterHat": str, "letterHatAmount": num,
             "textColor": str, "glowColor": str, "backgroundColor": str,
             "face": one(Face.allCases.map { $0.rawValue }),
         ]
@@ -191,6 +247,11 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     layer: above or below the text.
     amount and speed: 0 to 100; calm is 30. size: 6 to 60 points, snow about 12, emoji about 20.
     decorations: 0 to 8 emoji standing in the corners, size 16 to 140 points, big ones about 64.
+    textSnow: snow lying in caps on top of the letters (top), as a drift along the foot of each line \
+    (under), both, or none. textSnowAmount: 0 to 100, usual 60. "Сугробы" on or under the text mean this.
+    groundSnow: 0 to 100, a snowdrift along the bottom of the window; 0 without snow, usual 30.
+    letterHat: something worn by some letters: "santa" for a Santa hat, or one emoji such as 👑 or 🎩, \
+    or "" for nothing. letterHatAmount: 0 to 100, how many letters; usual 35.
     textColor, glowColor, backgroundColor: "#RRGGBB", or "" for the usual colour from the album cover. \
     Set them only when the user or the mood asks for it. The text must stay readable on the background.
     face: rounded (usual), regular, serif, mono.
@@ -561,6 +622,26 @@ struct ThemeDetails: View {
             row("Количество") { Slider(value: $theme.amount, in: 0...100).frame(width: 200) }
             row("Скорость") { Slider(value: $theme.speed, in: 0...100).frame(width: 200) }
             row("Размер") { Slider(value: $theme.size, in: 6...60).frame(width: 200) }
+            row("Снег на тексте") {
+                Picker("", selection: $theme.textSnow) { ForEach(LyricsTheme.TextSnow.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
+                if theme.textSnow != .none { Slider(value: $theme.textSnowAmount, in: 5...100).frame(width: 150) }
+            }
+            row("Сугроб внизу") { Slider(value: $theme.groundSnow, in: 0...100).frame(width: 200) }
+            row("Шапки на буквах") {
+                Picker("", selection: Binding(
+                    get: { theme.letterHat.isEmpty ? 0 : theme.letterHat == LyricsTheme.santa ? 1 : 2 },
+                    set: { theme.letterHat = ["", LyricsTheme.santa, "👑"][$0] })) {
+                        Text("Нет").tag(0); Text("Новогодние").tag(1); Text("Свой эмодзи").tag(2)
+                    }
+                    .labelsHidden().frame(width: 150)
+                if !theme.letterHat.isEmpty {
+                    if theme.letterHat != LyricsTheme.santa {
+                        CommitField(value: theme.letterHat) { theme.letterHat = LyricsTheme.cleanHat($0) }.id(theme.id + "hat").frame(width: 50)
+                    }
+                    Slider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help("Сколько букв")
+                }
+            }
             row("По углам") {
                 Text(theme.decorations.isEmpty ? "ничего" : theme.decorations.map { $0.emoji }.joined(separator: " "))
                 if !theme.decorations.isEmpty { Button("Убрать") { theme.decorations = [] } }

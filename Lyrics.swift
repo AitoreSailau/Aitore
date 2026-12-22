@@ -16,6 +16,8 @@ final class LyricsPrefs: ObservableObject {
     @Published var centered = d.bool(forKey: "lyricsCentered") { didSet { Self.d.set(centered, forKey: "lyricsCentered") } }
     /// The line being sung in the artwork colour instead of white
     @Published var accentLine = d.bool(forKey: "lyricsAccentLine") { didSet { Self.d.set(accentLine, forKey: "lyricsAccentLine") } }
+    /// Lines in turn in the colours of a many-coloured cover, like the lettering of In Rainbows
+    @Published var rainbow = d.object(forKey: "lyricsRainbow") as? Bool ?? true { didSet { Self.d.set(rainbow, forKey: "lyricsRainbow") } }
     @Published var onTop = d.object(forKey: "lyricsOnTop") as? Bool ?? true { didSet { Self.d.set(onTop, forKey: "lyricsOnTop") } }
     /// Corner radius of the window; 0 is square
     @Published var corner = d.object(forKey: "lyricsCorner") as? Double ?? 10 { didSet { Self.d.set(corner, forKey: "lyricsCorner") } }
@@ -26,7 +28,7 @@ final class LyricsPrefs: ObservableObject {
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; onTop = true; corner = 10; glow = 0.5; offsetMs = 0 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0 }
 }
 
 final class Lyrics: ObservableObject {
@@ -164,6 +166,7 @@ struct LyricsView: View {
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var prefs = LyricsPrefs.shared
     @ObservedObject var themes = ThemeStore.shared
+    @ObservedObject var colors = IslandPrefs.shared
     let close: () -> Void
     /// Set in the settings: this theme, whatever is playing
     var example: LyricsTheme?
@@ -191,6 +194,15 @@ struct LyricsView: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .opacity(background)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
+            // Flowing colours instead of the accent, unless the theme has its own background
+            if let f = colors.flow(spotify), theme.map({ $0.backgroundColor.isEmpty }) ?? true {
+                FlowView(style: f, span: 0.7)
+                    .opacity(0.5)
+                    .overlay(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
+                    .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
+                    .opacity(background)
+                    .allowsHitTesting(false)
+            }
 
             particles(theme, .below).clipShape(RoundedRectangle(cornerRadius: prefs.corner))
             if let t = theme { DecorationsView(theme: t) }
@@ -199,6 +211,12 @@ struct LyricsView: View {
                 header
                     .opacity(prefs.textOnly && !hover ? 0 : 1)
                 content(theme)
+            }
+            if let t = theme, t.groundSnow > 0 {
+                GroundSnow(amount: t.groundSnow).fill(SnowColor.fill)
+                    .shadow(color: .black.opacity(0.25), radius: 3, y: -1)
+                    .clipShape(RoundedRectangle(cornerRadius: prefs.corner))
+                    .allowsHitTesting(false)
             }
             particles(theme, .above).clipShape(RoundedRectangle(cornerRadius: prefs.corner))
         }
@@ -267,7 +285,8 @@ struct LyricsView: View {
         let textColor = theme.flatMap { LyricsTheme.color($0.textColor) }
         let glowColor = theme.flatMap { LyricsTheme.color($0.glowColor) } ?? spotify.accent
         let design = theme?.face.design ?? .rounded
-        return ScrollViewReader { proxy in
+        let rainbow = prefs.rainbow && textColor == nil && spotify.palette.count >= 4 ? spotify.palette.map { Color($0) } : []
+        return GeometryReader { geo in ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: prefs.fontSize * 0.55) {
                     Color.clear.frame(height: 20)
@@ -276,11 +295,22 @@ struct LyricsView: View {
                         let past = lyrics.synced && line.id < lyrics.current
                         // Without timing there is no current line: the whole text glows softly
                         let glow = isCurrent ? prefs.glow : lyrics.synced ? 0 : prefs.glow * 0.5
-                        Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.system(size: prefs.fontSize, weight: .bold, design: design))
-                            .foregroundColor(isCurrent ? (textColor ?? (prefs.accentLine ? spotify.accent : .white)) : (textColor ?? .white).opacity(lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85))
-                            .shadow(color: glowColor.opacity(min(1, 1.6 * glow)), radius: 20 * glow)
-                            .shadow(color: glowColor.opacity(glow), radius: 44 * glow)
+                        let shade = lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85
+                        let own = rainbow.isEmpty ? nil : rainbow[line.id % rainbow.count]
+                        let color = own.map { isCurrent ? $0 : $0.opacity(min(shade + 0.15, 1)) } ?? (isCurrent ? (textColor ?? (prefs.accentLine ? spotify.accent : .white)) : (textColor ?? .white).opacity(shade))
+                        Group {
+                            if let t = theme, t.dressesLetters, !line.text.isEmpty,
+                               let l = LetterLayout.make(line.text, theme: t, fontSize: prefs.fontSize, width: geo.size.width - 40, centered: prefs.centered) {
+                                DecoratedLine(layout: l, hat: t.letterHat, color: color, dim: isCurrent ? 1 : min(shade + 0.25, 1))
+                                    .contentShape(Rectangle())
+                            } else {
+                                Text(line.text.isEmpty ? "♪" : line.text)
+                                    .font(.system(size: prefs.fontSize, weight: .bold, design: design))
+                                    .foregroundColor(color)
+                            }
+                        }
+                            .shadow(color: (own ?? glowColor).opacity(min(1, 1.6 * glow)), radius: 20 * glow)
+                            .shadow(color: (own ?? glowColor).opacity(glow), radius: 44 * glow)
                             // Keeps the text readable over a light desktop when the background fades
                             .shadow(color: .black.opacity(0.75 * (1 - prefs.opacity)), radius: 2)
                             .scaleEffect(isCurrent ? 1.04 : 1, anchor: prefs.centered ? .center : .leading)
@@ -302,7 +332,7 @@ struct LyricsView: View {
             .onAppear {
                 if lyrics.current >= 0 { proxy.scrollTo(lyrics.current, anchor: .center) }
             }
-        }
+        } }
     }
 }
 

@@ -679,6 +679,10 @@ final class SettingsWindow {
             v.widthAnchor.constraint(equalToConstant: IslandExample.size.width).isActive = true
             exampleViews = [v]
         }
+        let barColors = NSPopUpButton(frame: .zero, pullsDown: false)
+        barColors.addItems(withTitles: BarColors.allCases.map { $0.title })
+        barColors.selectItem(at: ip.barColors.rawValue)
+        bind(barColors) { [unowned barColors] in ip.barColors = BarColors(rawValue: barColors.indexOfSelectedItem) ?? .gradient }
         let resetIsland = NSButton(title: "Вернуть как было", target: nil, action: nil)
         bind(resetIsland) { [weak self] in
             ip.reset()
@@ -695,6 +699,15 @@ final class SettingsWindow {
                     island?.model.update()
                 }),
                 note("На паузе и при закрытом Spotify захват звука полностью выключен.\n«По звуку» попросит доступ «Запись звука системы»."),
+            ]),
+            separator(),
+            vstack([
+                header("Цвета из обложки"),
+                labelRow("Полоски эквалайзера", barColors),
+                checkbox("Цвета полосок переливаются", ip.barsFlow) { ip.barsFlow = $0 },
+                checkbox("Градиент на кнопках, ползунке и фоне текста песни", ip.flowAll) { ip.flowAll = $0 },
+                labelRow("Скорость перелива", slider(0, 100, ip.flowSpeed, unit: " %") { ip.flowSpeed = $0 }),
+                note("Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется."),
             ]),
             separator(),
             vstack([
@@ -758,6 +771,7 @@ final class SettingsWindow {
                 labelRow("Скругление углов", slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow("Выравнивание", align),
                 checkbox("Текущая строка в цвет обложки", lp.accentLine) { lp.accentLine = $0 },
+                checkbox("Разноцветные строки, если обложка разноцветная", lp.rainbow) { lp.rainbow = $0 },
                 checkbox("Держать поверх всех окон", lp.onTop) { lp.onTop = $0; applyLyrics() },
             ]),
             separator(),
