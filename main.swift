@@ -441,6 +441,7 @@ final class SettingsWindow {
     private var targets: [ClosureTarget] = []
     private var selected = 1
     private let example = IslandExampleState()
+    private let themeEditor = ThemeEditor()
 
     init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 700),
@@ -848,6 +849,13 @@ final class SettingsWindow {
             ])
         ])
 
+        // Lyrics themes
+        var themeViews: [NSView] = []
+        if let isl = island {
+            themeViews = [NSHostingView(rootView: ThemesPage(editor: themeEditor, spotify: isl.model.spotify))]
+        }
+        let themesPage = page(themeViews)
+
         let split = SettingsSplitView(sections: [
             .group("Вибрация"),
             .init(title: "Enter и пробел", symbol: "return", page: keys.view),
@@ -857,6 +865,7 @@ final class SettingsWindow {
             .group("Музыка"),
             .init(title: "Островок", symbol: "music.note", page: music.view),
             .init(title: "Текст песни", symbol: "text.quote", page: lyricsPage.view),
+            .init(title: "Темы караоке", symbol: "sparkles", page: themesPage.view),
             .init(title: "Голос", symbol: "mic", page: voicePage.view),
         ], selected: selected)
         split.onSelect = { [weak self] in self?.selected = $0 }
@@ -864,7 +873,7 @@ final class SettingsWindow {
         // Keep the size the user chose when the pages are rebuilt
         let size = window.contentView is SettingsSplitView ? window.contentRect(forFrameRect: window.frame).size : nil
         let w = SettingsSplitView.sidebarWidth + 24
-            + ([keys, others, pad, swipe, music, lyricsPage, voicePage].map { $0.size.width }.max() ?? 540)
+            + ([keys, others, pad, swipe, music, lyricsPage, themesPage, voicePage].map { $0.size.width }.max() ?? 540)
         window.contentView = split
         window.contentMinSize = NSSize(width: w, height: 420)
         window.setContentSize(size ?? NSSize(width: w, height: 680))

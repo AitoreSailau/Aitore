@@ -1,0 +1,582 @@
+import Cocoa
+import SwiftUI
+
+// MARK: - Lyrics themes
+//
+// A theme decorates the lyrics window for some songs: falling snow, a Christmas tree in the corner,
+// other colours. It is plain data, never code: the AI turns the user's description into the fields
+// below, everything it returns is checked and clamped, and the user can change any of it by hand.
+
+struct LyricsTheme: Codable, Identifiable, Equatable {
+    enum Motion: String, Codable, CaseIterable {
+        case down, up, drift
+        var title: String { ["Падают", "Поднимаются", "Парят"][Self.allCases.firstIndex(of: self)!] }
+    }
+    enum Layer: String, Codable, CaseIterable {
+        case above, below
+        var title: String { self == .above ? "Над текстом" : "Под текстом" }
+    }
+    enum Corner: String, Codable, CaseIterable {
+        case topLeft, topRight, bottomLeft, bottomRight
+        var alignment: Alignment {
+            switch self {
+            case .topLeft: return .topLeading
+            case .topRight: return .topTrailing
+            case .bottomLeft: return .bottomLeading
+            case .bottomRight: return .bottomTrailing
+            }
+        }
+    }
+    enum Face: String, Codable, CaseIterable {
+        case rounded, regular, serif, mono
+        var design: Font.Design {
+            switch self {
+            case .rounded: return .rounded
+            case .regular: return .default
+            case .serif: return .serif
+            case .mono: return .monospaced
+            }
+        }
+    }
+    struct Decoration: Codable, Equatable {
+        var emoji: String
+        var corner: Corner
+        var size: Double        // points
+    }
+
+    var id = UUID().uuidString
+    var name = "Новая тема"
+    var enabled = true
+    /// Songs: any of these words in the title, the album or the artist, or often enough in the lyrics
+    var keywords: [String] = []
+    var allSongs = false
+    /// Emoji that fly over the window; "*" is a soft white snowflake dot. Empty: nothing flies
+    var particles: [String] = []
+    var motion = Motion.down
+    var layer = Layer.above
+    var amount = 40.0           // 0...100
+    var speed = 35.0            // 0...100
+    var size = 16.0             // points
+    var decorations: [Decoration] = []
+    /// "#RRGGBB", empty: the usual colour
+    var textColor = ""
+    var glowColor = ""
+    var backgroundColor = ""
+    var face = Face.rounded
+
+    static let newYearID = "newyear"
+    static let newYear = LyricsTheme(
+        id: newYearID, name: "Новый год",
+        keywords: ["новый год", "нового года", "новым годом", "новогодн", "рождеств", "дед мороз", "елочк", "снегуроч",
+                   "три белых коня", "если снежинка", "christmas", "xmas", "new year", "santa", "jingle bell", "let it snow",
+                   "feliz navidad", "silent night", "carol of the bells", "winter wonderland", "mistletoe", "rudolph"],
+        particles: ["*", "*", "❄️"], amount: 70, speed: 25, size: 12,
+        decorations: [Decoration(emoji: "🎄", corner: .bottomRight, size: 64), Decoration(emoji: "🎁", corner: .bottomLeft, size: 34)])
+
+    // MARK: Matching
+
+    static func normal(_ s: String) -> String {
+        s.lowercased().replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "’", with: "'")
+    }
+
+    /// How many times the word starts in the text (so "ель" is not found in "метель"). Russian words are
+    /// stems with any ending; Latin ones are whole, up to a plural: "santa" is not Santana
+    static func count(_ word: String, in text: String) -> Int {
+        let w = normal(word).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard w.count >= 2,
+              let re = try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])" + NSRegularExpression.escapedPattern(for: w)
+                  + (w.range(of: "[a-z]$", options: .regularExpression) != nil ? "(?:'?s)?(?![\\p{L}\\p{N}])" : "")) else { return 0 }
+        return re.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+    }
+
+    func matches(title: String, artist: String, album: String, lyrics: String) -> Bool {
+        let head = Self.normal([title, album, artist].joined(separator: "\n"))
+        if keywords.contains(where: { Self.count($0, in: head) > 0 }) { return true }
+        // One mention in the lyrics is a coincidence; a song about it says it again
+        let words = Self.normal(lyrics)
+        return keywords.reduce(0) { $0 + Self.count($1, in: words) } >= 3
+    }
+
+    // MARK: From the AI
+
+    static func color(_ hex: String) -> Color? {
+        guard let c = cleanHex(hex), let v = Int(c.dropFirst(), radix: 16) else { return nil }
+        return Color(red: Double(v >> 16 & 255) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
+    }
+
+    static func cleanHex(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespaces).uppercased()
+        return t.range(of: "^#[0-9A-F]{6}$", options: .regularExpression) != nil ? t : nil
+    }
+
+    static func cleanParticles(_ list: [String]) -> [String] {
+        Array(list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.map { String($0.prefix(2)) }.prefix(6))
+    }
+
+    static func cleanKeywords(_ list: [String]) -> [String] {
+        var seen = Set<String>()
+        return Array(list.map { normal($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.count >= 2 && $0.count <= 60 && seen.insert($0).inserted }.prefix(80))
+    }
+
+    /// Takes over the fields the AI answered with; anything missing or malformed keeps its value
+    mutating func apply(_ j: [String: Any]) {
+        func num(_ k: String, _ r: ClosedRange<Double>) -> Double? {
+            (j[k] as? NSNumber).map { min(max($0.doubleValue, r.lowerBound), r.upperBound) }
+        }
+        if let s = j["name"] as? String, !s.trimmingCharacters(in: .whitespaces).isEmpty { name = String(s.prefix(40)) }
+        if let k = j["keywords"] as? [String] { keywords = Self.cleanKeywords(k) }
+        if let a = j["allSongs"] as? Bool { allSongs = a }
+        if let p = j["particles"] as? [String] { particles = Self.cleanParticles(p) }
+        if let m = (j["motion"] as? String).flatMap(Motion.init) { motion = m }
+        if let l = (j["layer"] as? String).flatMap(Layer.init) { layer = l }
+        if let f = (j["face"] as? String).flatMap(Face.init) { face = f }
+        if let v = num("amount", 0...100) { amount = v }
+        if let v = num("speed", 0...100) { speed = v }
+        if let v = num("size", 6...60) { size = v }
+        if let d = j["decorations"] as? [[String: Any]] {
+            decorations = Array(d.compactMap { x -> Decoration? in
+                guard let e = (x["emoji"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !e.isEmpty,
+                      let c = (x["corner"] as? String).flatMap(Corner.init) else { return nil }
+                let s = (x["size"] as? NSNumber)?.doubleValue ?? 48
+                return Decoration(emoji: String(e.prefix(3)), corner: c, size: min(max(s, 16), 140))
+            }.prefix(8))
+        }
+        for (k, path) in [("textColor", \LyricsTheme.textColor), ("glowColor", \.glowColor), ("backgroundColor", \.backgroundColor)] {
+            if let s = j[k] as? String { self[keyPath: path] = Self.cleanHex(s) ?? "" }
+        }
+    }
+
+    var json: String {
+        let e = JSONEncoder()
+        e.outputFormatting = .sortedKeys
+        return (try? e.encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    static let schema: [String: Any] = {
+        func one(_ v: [String]) -> [String: Any] { ["type": "string", "enum": v] }
+        let str: [String: Any] = ["type": "string"], num: [String: Any] = ["type": "number"]
+        let props: [String: Any] = [
+            "name": str, "keywords": ["type": "array", "items": str], "allSongs": ["type": "boolean"],
+            "particles": ["type": "array", "items": str],
+            "motion": one(Motion.allCases.map { $0.rawValue }), "layer": one(Layer.allCases.map { $0.rawValue }),
+            "amount": num, "speed": num, "size": num,
+            "decorations": ["type": "array", "items": [
+                "type": "object",
+                "properties": ["emoji": str, "corner": one(Corner.allCases.map { $0.rawValue }), "size": num],
+                "required": ["emoji", "corner", "size"], "additionalProperties": false,
+            ] as [String: Any]],
+            "textColor": str, "glowColor": str, "backgroundColor": str,
+            "face": one(Face.allCases.map { $0.rawValue }),
+        ]
+        return ["type": "object", "properties": props, "required": props.keys.sorted(), "additionalProperties": false]
+    }()
+
+    static let system = """
+    You design themes for the karaoke lyrics window of Sabina, a Mac music app. The user describes, \
+    usually in Russian, how the window should look and for which songs. Answer with the complete theme.
+
+    name: short, in the user's language.
+    keywords: words that tell the right songs from others. They are looked for at the start of words in \
+    the title, album and artist, and in the lyrics when repeated. Give 10 to 40, in lowercase, in Russian \
+    and English (and other fitting languages): Russian ones as stems where endings change ("новогодн"), \
+    those in Latin letters as whole words, including \
+    titles of well-known songs of that kind. Leave out words that are common in other songs: for New Year \
+    songs "дед мороз" is good, "зима" or "love" is not. For an artist or a song, give its name in the \
+    spellings Spotify may use.
+    allSongs: true only when the user wants the theme for every song; keywords is then empty.
+    particles: 0 to 6 single emoji that fly across the window; "*" is a soft white dot, best for snow. \
+    Repeat one to make it more frequent. Empty when nothing should fly.
+    motion: down (snow, rain, leaves), up (bubbles, sparks, hearts), drift (stars, fireflies).
+    layer: above or below the text.
+    amount and speed: 0 to 100; calm is 30. size: 6 to 60 points, snow about 12, emoji about 20.
+    decorations: 0 to 8 emoji standing in the corners, size 16 to 140 points, big ones about 64.
+    textColor, glowColor, backgroundColor: "#RRGGBB", or "" for the usual colour from the album cover. \
+    Set them only when the user or the mood asks for it. The text must stay readable on the background.
+    face: rounded (usual), regular, serif, mono.
+
+    When a current theme is given, change only what the user asks and repeat everything else unchanged. \
+    "Удали" or "убери" something means take it out of its list.
+    """
+}
+
+// MARK: Store
+
+final class ThemeStore: ObservableObject {
+    static let shared = ThemeStore()
+    private static let key = "lyricsThemes"
+
+    @Published var themes: [LyricsTheme] {
+        didSet {
+            memo = nil
+            if let d = try? JSONEncoder().encode(themes) { UserDefaults.standard.set(d, forKey: Self.key) }
+        }
+    }
+    private var memo: (key: String, id: String?)?
+
+    private init() {
+        themes = UserDefaults.standard.data(forKey: Self.key)
+            .flatMap { try? JSONDecoder().decode([LyricsTheme].self, from: $0) } ?? [.newYear]
+    }
+
+    /// The theme of a song: the first one made for it, else one for all songs
+    func theme(title: String, artist: String, album: String, lines: [Lyrics.Line]) -> LyricsTheme? {
+        guard !title.isEmpty else { return nil }
+        let k = "\(title)\u{1}\(artist)\u{1}\(album)\u{1}\(lines.count)\u{1}\(lines.first?.text ?? "")"
+        if memo?.key != k {
+            let text = lines.map { $0.text }.joined(separator: "\n")
+            let on = themes.filter { $0.enabled }
+            let t = on.first { !$0.allSongs && $0.matches(title: title, artist: artist, album: album, lyrics: text) }
+                ?? on.first { $0.allSongs }
+            memo = (k, t?.id)
+        }
+        return memo?.id.flatMap { id in themes.first { $0.id == id } }
+    }
+}
+
+// MARK: Drawing
+
+/// Flying particles. Core Animation moves them in the render server; nothing is computed per frame here.
+struct ParticlesView: NSViewRepresentable {
+    let theme: LyricsTheme
+    let running: Bool
+
+    final class EmitterView: NSView {
+        private let emitter = CAEmitterLayer()
+        private let filler = CAEmitterLayer()        // fills the window once, so that it doesn't start empty
+        private var theme: LyricsTheme?
+        private var builtSize = CGSize.zero
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            layer?.addSublayer(emitter)
+            filler.birthRate = 0
+            layer?.addSublayer(filler)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }      // clicks go to the text
+
+        override func layout() {
+            super.layout()
+            if bounds.size != builtSize { build() }
+        }
+
+        func set(_ t: LyricsTheme, running: Bool) {
+            if t != theme { theme = t; build() }
+            // On pause what is in the air lands, and nothing new appears
+            let rate: Float = running ? 1 : 0
+            if emitter.birthRate != rate {
+                emitter.birthRate = rate
+                if running { fill() }
+            }
+        }
+
+        private func build() {
+            guard let t = theme, bounds.width > 0, bounds.height > 0 else { return }
+            builtSize = bounds.size
+            let w = bounds.width, h = bounds.height, margin = CGFloat(t.size)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            emitter.frame = bounds
+            // A flat rectangle, not .line: that one sends particles along itself
+            emitter.emitterShape = .rectangle
+            emitter.emitterMode = .surface
+            let velocity: CGFloat, direction: CGFloat
+            switch t.motion {
+            case .down:
+                emitter.emitterPosition = CGPoint(x: w / 2, y: h + margin)
+                emitter.emitterSize = CGSize(width: w, height: 1)
+                velocity = 18 + CGFloat(t.speed) * 2.2; direction = -.pi / 2
+            case .up:
+                emitter.emitterPosition = CGPoint(x: w / 2, y: -margin)
+                emitter.emitterSize = CGSize(width: w, height: 1)
+                velocity = 18 + CGFloat(t.speed) * 2.2; direction = .pi / 2
+            case .drift:
+                emitter.emitterPosition = CGPoint(x: w / 2, y: h / 2)
+                emitter.emitterSize = bounds.size
+                velocity = 3 + CGFloat(t.speed) * 0.4; direction = 0
+            }
+            let life = t.motion == .drift ? 7 : min((h + 2 * margin) / (velocity * 0.7), 40)
+            // About one particle per 40 pt square of the window at the full amount
+            let onScreen = CGFloat(t.amount) / 100 * min(w * h / 1600, 400)
+            emitter.emitterCells = t.particles.isEmpty || t.amount <= 0 ? [] : t.particles.map { p in
+                let c = CAEmitterCell()
+                c.contents = Self.image(p, size: CGFloat(t.size))
+                c.contentsScale = 2
+                c.birthRate = Float(onScreen / life / CGFloat(t.particles.count))
+                c.lifetime = Float(life)
+                c.velocity = velocity
+                c.velocityRange = velocity * 0.3
+                c.emissionLongitude = direction
+                c.emissionRange = t.motion == .drift ? 2 * .pi : 0.5
+                c.scale = 0.75
+                c.scaleRange = 0.35
+                c.spinRange = p == "*" ? 0 : 0.8
+                if t.motion == .drift {       // fades in and out where it is
+                    c.color = NSColor(white: 1, alpha: 0).cgColor
+                    c.alphaSpeed = 0.35
+                    c.alphaRange = 0.2
+                } else {
+                    c.color = NSColor(white: 1, alpha: 0.9).cgColor
+                    c.alphaRange = 0.3
+                }
+                return c
+            }
+            // As many particles at once as there are on screen later, spread over the whole window
+            filler.frame = bounds
+            filler.emitterShape = .rectangle
+            filler.emitterMode = .surface
+            filler.emitterPosition = CGPoint(x: w / 2, y: h / 2)
+            filler.emitterSize = bounds.size
+            filler.emitterCells = t.motion == .drift ? [] : emitter.emitterCells?.map { c in
+                let f = c.copy() as! CAEmitterCell
+                f.birthRate = c.birthRate * Float(life / Self.fillTime) * 0.5
+                return f
+            }
+            CATransaction.commit()
+            if emitter.birthRate > 0 { fill() }
+        }
+
+        private static let fillTime: CGFloat = 0.2
+        private func fill() {
+            filler.birthRate = 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(Self.fillTime)) { [weak self] in self?.filler.birthRate = 0 }
+        }
+
+        /// Particle picture at 2x: a soft dot for "*", otherwise the emoji
+        static func image(_ p: String, size: CGFloat) -> CGImage? {
+            let side = max(Int((size * 1.3).rounded(.up)), 4) * 2
+            guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            let c = CGFloat(side) / 2
+            if p == "*" {
+                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                   colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 1), CGColor(red: 1, green: 1, blue: 1, alpha: 0.85),
+                                            CGColor(red: 1, green: 1, blue: 1, alpha: 0)] as CFArray, locations: [0, 0.45, 1])!
+                ctx.drawRadialGradient(g, startCenter: CGPoint(x: c, y: c), startRadius: 0,
+                                       endCenter: CGPoint(x: c, y: c), endRadius: size * 0.5, options: [])
+            } else {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                let s = NSAttributedString(string: p, attributes: [.font: NSFont.systemFont(ofSize: size * 2), .foregroundColor: NSColor.white])
+                let b = s.size()
+                s.draw(at: NSPoint(x: c - b.width / 2, y: c - b.height / 2))
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            return ctx.makeImage()
+        }
+    }
+
+    func makeNSView(context: Context) -> EmitterView { EmitterView(frame: .zero) }
+    func updateNSView(_ v: EmitterView, context: Context) { v.set(theme, running: running) }
+}
+
+/// The emoji standing in the corners; several in one corner stand side by side
+struct DecorationsView: View {
+    let theme: LyricsTheme
+    var body: some View {
+        ZStack {
+            ForEach(LyricsTheme.Corner.allCases, id: \.self) { corner in
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(Array(theme.decorations.filter { $0.corner == corner }.enumerated()), id: \.offset) { _, d in
+                        Text(d.emoji).font(.system(size: d.size))
+                    }
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: corner.alignment)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Settings page
+
+final class ThemeEditor: ObservableObject {
+    @Published var selected: String?
+    @Published var request = ""
+    @Published var busy = false
+    @Published var message = ""
+    @Published var undo: (theme: LyricsTheme, id: String)?
+
+    /// Sends the description to the AI. With `theme` changes it, without it makes a new one
+    func generate(changing theme: LyricsTheme?) {
+        let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy else { return }
+        guard ClaudeBrain.shared.isOn else {
+            message = "Нужен API-ключ: раздел «Голос» → «Умный помощник»."
+            return
+        }
+        busy = true
+        message = theme == nil ? "Придумываю тему…" : "Меняю тему…"
+        let user = (theme.map { "Current theme:\n\($0.json)\n\n" } ?? "") + "User: " + text
+        ClaudeBrain.shared.ask(system: LyricsTheme.system, user: user, schema: LyricsTheme.schema, maxTokens: 6000, timeout: 60) { [weak self] out, error in
+            guard let self = self else { return }
+            self.busy = false
+            guard let out = out else { self.message = "Не получилось: \(error ?? "нет ответа")"; return }
+            let store = ThemeStore.shared
+            if let old = theme {
+                guard let i = store.themes.firstIndex(where: { $0.id == old.id }) else { self.message = ""; return }
+                self.undo = (store.themes[i], old.id)
+                store.themes[i].apply(out)
+                self.message = "Готово, тема изменена."
+            } else {
+                var t = LyricsTheme()
+                t.apply(out)
+                store.themes.insert(t, at: 0)       // newer themes win when several fit a song
+                self.selected = t.id
+                self.undo = nil
+                self.message = t.keywords.isEmpty && !t.allSongs ? "Готово. Допишите слова, по которым узнавать песни." : "Готово."
+            }
+            self.request = ""
+        }
+    }
+}
+
+struct ThemesPage: View {
+    @ObservedObject var store = ThemeStore.shared
+    @ObservedObject var editor: ThemeEditor
+    let spotify: Spotify
+    @StateObject private var sample = Lyrics.sample()
+
+    private var index: Int? { store.themes.firstIndex { $0.id == editor.selected } ?? store.themes.indices.first }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Темы украшают окно с текстом для подходящих песен. Опишите тему словами, ИИ её соберёт.")
+                .font(.system(size: 11)).foregroundColor(.secondary)
+            create
+            list
+            if let i = index { ThemeDetails(theme: binding(store.themes[i]), spotify: spotify, sample: sample) }
+        }
+        .frame(width: 540, alignment: .leading)
+    }
+
+    /// By id, not by index: a field may still write after its theme was deleted
+    private func binding(_ t: LyricsTheme) -> Binding<LyricsTheme> {
+        Binding(get: { store.themes.first { $0.id == t.id } ?? t },
+                set: { new in if let i = store.themes.firstIndex(where: { $0.id == t.id }) { store.themes[i] = new } })
+    }
+
+    private var create: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Например: для грустных песен дождь под текстом и синее свечение", text: $editor.request)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Button("Создать тему") { editor.generate(changing: nil) }
+                if let i = index {
+                    Button("Изменить «\(store.themes[i].name)»") { editor.generate(changing: store.themes[i]) }
+                }
+                if let u = editor.undo, let i = store.themes.firstIndex(where: { $0.id == u.id }) {
+                    Button("Отменить") { store.themes[i] = u.theme; editor.undo = nil; editor.message = "" }
+                }
+                if editor.busy { ProgressView().controlSize(.small) }
+            }
+            .disabled(editor.busy)
+            if !editor.message.isEmpty {
+                Text(editor.message).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(store.themes) { t in
+                HStack(spacing: 8) {
+                    Toggle("", isOn: Binding(
+                        get: { t.enabled },
+                        set: { on in if let i = store.themes.firstIndex(where: { $0.id == t.id }) { store.themes[i].enabled = on } }))
+                        .labelsHidden()
+                    Text((t.decorations.first?.emoji ?? t.particles.first { $0 != "*" } ?? "🎵") + "  " + t.name)
+                    Spacer()
+                    Text(t.allSongs ? "для всех песен" : "слов: \(t.keywords.count)").font(.system(size: 11)).foregroundColor(.secondary)
+                    Button { store.themes.removeAll { $0.id == t.id } } label: { Image(systemName: "trash") }
+                        .buttonStyle(.plain).foregroundColor(.secondary).help("Удалить тему")
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(index.map { store.themes[$0].id } == t.id ? 0.25 : 0)))
+                .contentShape(Rectangle())
+                .onTapGesture { editor.selected = t.id }
+            }
+            if !store.themes.contains(where: { $0.id == LyricsTheme.newYearID }) {
+                Button("Вернуть новогоднюю тему") { store.themes.append(.newYear); editor.selected = LyricsTheme.newYearID }
+            }
+        }
+    }
+}
+
+struct ThemeDetails: View {
+    @Binding var theme: LyricsTheme
+    let spotify: Spotify
+    let sample: Lyrics
+
+    private func row<V: View>(_ title: String, @ViewBuilder _ v: () -> V) -> some View {
+        HStack { Text(title).frame(width: 150, alignment: .leading); v() }
+    }
+
+    private func words(_ path: WritableKeyPath<LyricsTheme, [String]>, separator: String,
+                       _ clean: @escaping ([String]) -> [String]) -> some View {
+        CommitField(value: theme[keyPath: path].joined(separator: separator == "," ? ", " : separator)) { text in
+            theme[keyPath: path] = clean(text.components(separatedBy: separator))
+        }
+        .id(theme.id + "\(path.hashValue)")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.20, green: 0.24, blue: 0.42), Color(red: 0.42, green: 0.27, blue: 0.36)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                LyricsView(spotify: spotify, lyrics: sample, close: {}, example: theme)
+                    .frame(width: 380, height: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: LyricsPrefs.shared.corner))
+                    .allowsHitTesting(false)
+            }
+            .frame(width: 540, height: 284)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            row("Название") { CommitField(value: theme.name) { theme.name = String($0.prefix(40)) }.id(theme.id + "name") }
+            row("Что летает") { words(\.particles, separator: " ", LyricsTheme.cleanParticles).frame(width: 150) }
+            Text("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.").font(.system(size: 11)).foregroundColor(.secondary)
+            row("Движение") {
+                Picker("", selection: $theme.motion) { ForEach(LyricsTheme.Motion.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
+                Picker("", selection: $theme.layer) { ForEach(LyricsTheme.Layer.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
+            }
+            row("Количество") { Slider(value: $theme.amount, in: 0...100).frame(width: 200) }
+            row("Скорость") { Slider(value: $theme.speed, in: 0...100).frame(width: 200) }
+            row("Размер") { Slider(value: $theme.size, in: 6...60).frame(width: 200) }
+            row("По углам") {
+                Text(theme.decorations.isEmpty ? "ничего" : theme.decorations.map { $0.emoji }.joined(separator: " "))
+                if !theme.decorations.isEmpty { Button("Убрать") { theme.decorations = [] } }
+            }
+            Toggle("Для всех песен", isOn: $theme.allSongs)
+            if !theme.allSongs {
+                row("Слова песен") { words(\.keywords, separator: ",", LyricsTheme.cleanKeywords) }
+                Text("Тема включится, если слово есть в названии, альбоме или имени артиста либо часто встречается в тексте.")
+                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Text field that hands over its text on Return or when it loses focus, not on every key
+struct CommitField: View {
+    let value: String
+    let commit: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.roundedBorder)
+            .focused($focused)
+            .onAppear { text = value }
+            .onChange(of: value) { text = $0 }
+            .onChange(of: focused) { if !$0, text != value { commit(text) } }
+            .onSubmit { if text != value { commit(text) } }
+    }
+}

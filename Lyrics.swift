@@ -128,6 +128,17 @@ final class Lyrics: ObservableObject {
         return out.sorted { $0.0 < $1.0 }.enumerated().map { Line(id: $0, time: $1.0, text: $1.1) }
     }
 
+    /// Fixed lines for the example in the settings
+    static func sample() -> Lyrics {
+        let l = Lyrics()
+        l.lines = ["Так выглядят прошлые строки", "Эту строку сейчас поют", "Эта будет следующей", "И ещё одна за ней"]
+            .enumerated().map { Line(id: $0, time: Double($0), text: $1) }
+        l.synced = true
+        l.current = 1
+        l.state = .ready
+        return l
+    }
+
     /// Follows the playback position 4 times a second, only while the window is open and music plays
     func follow(_ spotify: Spotify, active: Bool) {
         ticker?.invalidate(); ticker = nil
@@ -152,28 +163,44 @@ struct LyricsView: View {
     @ObservedObject var spotify: Spotify
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var prefs = LyricsPrefs.shared
+    @ObservedObject var themes = ThemeStore.shared
     let close: () -> Void
+    /// Set in the settings: this theme, whatever is playing
+    var example: LyricsTheme?
     @State private var hover = false
+
+    private var theme: LyricsTheme? {
+        example ?? themes.theme(title: spotify.title, artist: spotify.artist, album: spotify.album, lines: lyrics.lines)
+    }
+    @ViewBuilder private func particles(_ t: LyricsTheme?, _ layer: LyricsTheme.Layer) -> some View {
+        if let t = t, t.layer == layer, !t.particles.isEmpty {
+            ParticlesView(theme: t, running: spotify.playing || example != nil).allowsHitTesting(false)
+        }
+    }
 
     /// With no background the mouse brings a faint one back, so that the window can be moved and resized
     private var background: Double { prefs.textOnly ? (hover ? 0.35 : 0) : prefs.opacity }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        let theme = self.theme
+        return ZStack(alignment: .top) {
             // Frosted glass tinted with the artwork colour; the opacity slider fades both
-            Blur(radius: prefs.corner)
-                .opacity(background)
+            if example == nil { Blur(radius: prefs.corner).opacity(background) }
             RoundedRectangle(cornerRadius: prefs.corner, style: .circular)
-                .fill(LinearGradient(colors: [spotify.accent.opacity(0.55), Color.black.opacity(0.85)],
+                .fill(LinearGradient(colors: [theme.flatMap { LyricsTheme.color($0.backgroundColor) }?.opacity(0.8) ?? spotify.accent.opacity(0.55), Color.black.opacity(0.85)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .opacity(background)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
 
+            particles(theme, .below).clipShape(RoundedRectangle(cornerRadius: prefs.corner))
+            if let t = theme { DecorationsView(theme: t) }
+
             VStack(spacing: 0) {
                 header
                     .opacity(prefs.textOnly && !hover ? 0 : 1)
-                content
+                content(theme)
             }
+            particles(theme, .above).clipShape(RoundedRectangle(cornerRadius: prefs.corner))
         }
         .animation(.easeInOut(duration: 0.2), value: background)
         .onHover { hover = $0 }
@@ -216,10 +243,10 @@ struct LyricsView: View {
         .background(WindowDragArea())
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ theme: LyricsTheme?) -> some View {
         switch lyrics.state {
         case .ready:
-            lines
+            lines(theme)
         case .loading:
             message("Ищу текст…")
         case .notFound:
@@ -236,8 +263,11 @@ struct LyricsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var lines: some View {
-        ScrollViewReader { proxy in
+    private func lines(_ theme: LyricsTheme?) -> some View {
+        let textColor = theme.flatMap { LyricsTheme.color($0.textColor) }
+        let glowColor = theme.flatMap { LyricsTheme.color($0.glowColor) } ?? spotify.accent
+        let design = theme?.face.design ?? .rounded
+        return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: prefs.fontSize * 0.55) {
                     Color.clear.frame(height: 20)
@@ -247,10 +277,10 @@ struct LyricsView: View {
                         // Without timing there is no current line: the whole text glows softly
                         let glow = isCurrent ? prefs.glow : lyrics.synced ? 0 : prefs.glow * 0.5
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.system(size: prefs.fontSize, weight: .bold, design: .rounded))
-                            .foregroundColor(isCurrent ? (prefs.accentLine ? spotify.accent : .white) : .white.opacity(lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85))
-                            .shadow(color: spotify.accent.opacity(min(1, 1.6 * glow)), radius: 20 * glow)
-                            .shadow(color: spotify.accent.opacity(glow), radius: 44 * glow)
+                            .font(.system(size: prefs.fontSize, weight: .bold, design: design))
+                            .foregroundColor(isCurrent ? (textColor ?? (prefs.accentLine ? spotify.accent : .white)) : (textColor ?? .white).opacity(lyrics.synced ? (past ? 0.3 : 0.5) + 0.3 * (1 - prefs.opacity) : 0.85))
+                            .shadow(color: glowColor.opacity(min(1, 1.6 * glow)), radius: 20 * glow)
+                            .shadow(color: glowColor.opacity(glow), radius: 44 * glow)
                             // Keeps the text readable over a light desktop when the background fades
                             .shadow(color: .black.opacity(0.75 * (1 - prefs.opacity)), radius: 2)
                             .scaleEffect(isCurrent ? 1.04 : 1, anchor: prefs.centered ? .center : .leading)

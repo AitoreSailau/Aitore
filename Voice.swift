@@ -598,34 +598,68 @@ final class ClaudeBrain {
 
     /// done(nil) when the API could not be reached or answered badly: the caller falls back to the local parser
     func interpret(_ phrase: String, nowPlaying: String, earlier: [String], done: @escaping (Answer?, String?) -> Void) {
-        guard let key = apiKey else { done(nil, nil); return }
+        guard isOn else { done(nil, nil); return }
         let past = earlier.isEmpty ? "" : "Earlier commands, oldest first:\n" + earlier.map { "- " + $0 }.joined(separator: "\n") + "\n\n"
         let user = past + "Now playing: \(nowPlaying.isEmpty ? "nothing" : nowPlaying)\nPhrase: \(phrase)"
+        ask(system: Self.system, user: user, schema: Self.schema, maxTokens: 1500, timeout: 15) { out, error in
+            guard let out = out, let action = out["action"] as? String else {
+                if error == Self.refused { done(Answer(command: nil, reply: Self.refused), nil) }
+                else { done(nil, error ?? "непонятный ответ ИИ") }
+                return
+            }
+            let reply = (out["reply"] as? String) ?? ""
+            let query = (out["query"] as? String) ?? ""
+            let kind = SpotifyAPI.Kind(rawValue: out["kind"] as? String ?? "track") ?? .track
+            let mine = out["mine"] as? Bool ?? false
+            let unclear = out["kind"] as? String == "unclear"        // Spotify's search results decide
+            let cmd: VoiceCommand?
+            switch action {
+            case "play": cmd = (query.isEmpty && kind != .liked) ? nil : .play(kind, query, mine: mine, own: mine || unclear)
+            case "pause": cmd = .pause
+            case "resume": cmd = .resume
+            case "next": cmd = .next
+            case "previous": cmd = .previous
+            case "like": cmd = .like
+            case "another": cmd = .another(kind == .album ? .album : kind == .artist ? .artist : .any)
+            default: cmd = nil
+            }
+            done(Answer(command: cmd, reply: reply), nil)
+        }
+    }
+
+    static let refused = "Не могу с этим помочь"
+
+    /// One question, one JSON object that follows `schema`. Calls back on the main queue.
+    func ask(system: String, user: String, schema: [String: Any], maxTokens: Int, timeout: TimeInterval,
+             done: @escaping ([String: Any]?, String?) -> Void) {
+        guard let key = apiKey else { done(nil, "нет API-ключа"); return }
         let openRouter = isOpenRouter
         var req: URLRequest
         let body: [String: Any]
         if openRouter {
-            req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 15)
+            // Not every free model supports a schema: it goes along as text
+            let spec = (try? JSONSerialization.data(withJSONObject: schema, options: .sortedKeys)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: timeout)
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             req.setValue("Sabina", forHTTPHeaderField: "X-Title")
             body = [
                 "models": Self.freeModels,
-                "max_tokens": 400,
+                "max_tokens": maxTokens,
                 "response_format": ["type": "json_object"],
                 "messages": [
-                    ["role": "system", "content": Self.system + "\nAnswer with only a JSON object with keys action, kind, query, mine, reply."],
+                    ["role": "system", "content": system + "\n\nAnswer with only one JSON object that follows this JSON schema:\n" + spec],
                     ["role": "user", "content": user],
                 ],
             ]
         } else {
-            req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 12)
+            req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: timeout)
             req.setValue(key, forHTTPHeaderField: "x-api-key")
             req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
             body = [
                 "model": Self.model,
-                "max_tokens": 1024,
-                "system": Self.system,
-                "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": Self.schema]],
+                "max_tokens": maxTokens,
+                "system": system,
+                "output_config": ["effort": "low", "format": ["type": "json_schema", "schema": schema]],
                 "messages": [["role": "user", "content": user]],
             ]
         }
@@ -647,32 +681,15 @@ final class ClaudeBrain {
                 if openRouter {
                     text = ((json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String
                 } else {
-                    if (json["stop_reason"] as? String) == "refusal" { done(Answer(command: nil, reply: "Не могу с этим помочь"), nil); return }
+                    if (json["stop_reason"] as? String) == "refusal" { done(nil, Self.refused); return }
                     // Structured output arrives as JSON text; thinking blocks (if any) are skipped
                     text = (json["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
                 }
                 // Free models sometimes wrap the JSON in prose or ``` fences: take the outermost {...}
                 guard let t = text, let lo = t.firstIndex(of: "{"), let hi = t.lastIndex(of: "}"), lo < hi,
                       let d = String(t[lo...hi]).data(using: .utf8),
-                      let out = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                      let action = out["action"] as? String else { done(nil, "непонятный ответ \(who)"); return }
-                let reply = (out["reply"] as? String) ?? ""
-                let query = (out["query"] as? String) ?? ""
-                let kind = SpotifyAPI.Kind(rawValue: out["kind"] as? String ?? "track") ?? .track
-                let mine = out["mine"] as? Bool ?? false
-                let unclear = out["kind"] as? String == "unclear"        // Spotify's search results decide
-                let cmd: VoiceCommand?
-                switch action {
-                case "play": cmd = (query.isEmpty && kind != .liked) ? nil : .play(kind, query, mine: mine, own: mine || unclear)
-                case "pause": cmd = .pause
-                case "resume": cmd = .resume
-                case "next": cmd = .next
-                case "previous": cmd = .previous
-                case "like": cmd = .like
-                case "another": cmd = .another(kind == .album ? .album : kind == .artist ? .artist : .any)
-                default: cmd = nil
-                }
-                done(Answer(command: cmd, reply: reply), nil)
+                      let out = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { done(nil, "непонятный ответ \(who)"); return }
+                done(out, nil)
             }
         }.resume()
     }
