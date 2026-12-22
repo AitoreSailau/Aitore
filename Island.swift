@@ -48,6 +48,11 @@ final class Spotify: ObservableObject {
     @Published private(set) var repeating = false
     @Published private(set) var shuffling = false
     @Published private(set) var likedPressed = false      // Spotify does not report likes: only what we pressed for this track
+    @Published private(set) var accent = Color(red: 0.11, green: 0.73, blue: 0.33)   // taken from the artwork
+    @Published private(set) var trackKey = 0              // changes with every track: drives the change animation
+    @Published private(set) var forward = true            // direction of the change animation
+    private var pendingID = ""
+    private var commitTimer: Timer?
 
     private var trackID = ""
     private var artworkURL = ""
@@ -129,27 +134,93 @@ final class Spotify: ObservableObject {
         guard f.count >= 9 else { playing = false; title = ""; return }
         func num(_ s: String) -> Double { Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
         playing = f[0] == "playing"
-        title = f[1]; artist = f[2]
-        if f[3] != trackID { likedPressed = false }
-        trackID = f[3]
         duration = num(f[4]) / 1000
         position = num(f[5]); positionStamp = Date()
         repeating = f[6] == "true"
         shuffling = f[7] == "true"
-        loadArtwork(f[8])
+        if f[3] == trackID || f[3] == pendingID {
+            title = f[1]; artist = f[2]
+            return
+        }
+        // New track: wait for its artwork (at most 0.8 s) so cover, text and colour change together
+        pendingID = f[3]
+        let id = f[3], name = f[1], by = f[2], url = f[8]
+        commitTimer?.invalidate()
+        commitTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+            self?.commit(id: id, title: name, artist: by, url: url, image: nil, color: nil)
+        }
+        loadArtwork(url) { [weak self] img, color in
+            self?.commit(id: id, title: name, artist: by, url: url, image: img, color: color)
+        }
     }
 
-    private func loadArtwork(_ url: String) {
-        guard url != artworkURL else { return }
-        artworkURL = url
-        guard let u = URL(string: url), u.scheme == "https" else { artwork = nil; return }
+    private func commit(id: String, title name: String, artist by: String, url: String, image: NSImage?, color: Color?) {
+        guard pendingID == id else { return }
+        commitTimer?.invalidate(); commitTimer = nil
+        pendingID = ""
+        let first = trackID.isEmpty
+        withAnimation(first ? nil : .spring(response: 0.5, dampingFraction: 0.82)) {
+            trackID = id
+            title = name; artist = by
+            likedPressed = false
+            if image != nil || url != artworkURL { artwork = image }
+            artworkURL = url
+            if let c = color { accent = c }
+            trackKey += 1
+        }
+        // A late artwork still replaces the placeholder
+        if image == nil {
+            loadArtwork(url) { [weak self] img, color in
+                guard let self = self, self.trackID == id, self.artwork == nil, let img = img else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    self.artwork = img
+                    if let c = color { self.accent = c }
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.forward = true }
+    }
+
+    private var artworkCache: [String: (NSImage, Color)] = [:]
+
+    private func loadArtwork(_ url: String, done: @escaping (NSImage?, Color?) -> Void) {
+        if let c = artworkCache[url] { done(c.0, c.1); return }
+        guard let u = URL(string: url), u.scheme == "https" else { done(nil, nil); return }
         URLSession.shared.dataTask(with: u) { [weak self] data, _, _ in
             let img = data.flatMap { NSImage(data: $0) }
+            let color = img.map { Spotify.accentColor(of: $0) }
             DispatchQueue.main.async {
-                guard let self = self, self.artworkURL == url else { return }
-                self.artwork = img
+                if let i = img, let c = color {
+                    if (self?.artworkCache.count ?? 0) > 20 { self?.artworkCache.removeAll() }
+                    self?.artworkCache[url] = (i, c)
+                }
+                done(img, color)
             }
         }.resume()
+    }
+
+    /// The most vivid colour of the artwork, made bright enough to glow on black
+    static func accentColor(of image: NSImage) -> Color {
+        let side = 16
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let _ = Optional(ctx.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))),
+              let data = ctx.data else { return Color(red: 0.11, green: 0.73, blue: 0.33) }
+        let px = data.assumingMemoryBound(to: UInt8.self)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, total: CGFloat = 0
+        for i in 0..<(side * side) {
+            let pr = CGFloat(px[i * 4]) / 255, pg = CGFloat(px[i * 4 + 1]) / 255, pb = CGFloat(px[i * 4 + 2]) / 255
+            let mx = max(pr, pg, pb), mn = min(pr, pg, pb)
+            let sat = mx > 0 ? (mx - mn) / mx : 0
+            let w = sat * sat * mx + 0.002          // vivid, bright pixels win
+            r += pr * w; g += pg * w; b += pb * w; total += w
+        }
+        var h: CGFloat = 0, sat: CGFloat = 0, br: CGFloat = 0, a: CGFloat = 0
+        NSColor(deviceRed: r / total, green: g / total, blue: b / total, alpha: 1).getHue(&h, saturation: &sat, brightness: &br, alpha: &a)
+        if sat < 0.15 { return Color(white: 0.9) }    // black-and-white cover: white bars
+        return Color(NSColor(hue: h, saturation: min(max(sat, 0.55), 0.9), brightness: max(br, 0.9), alpha: 1))
     }
 
     @discardableResult
@@ -170,8 +241,8 @@ final class Spotify: ObservableObject {
         playing.toggle()
         position = currentPosition; positionStamp = Date()
     }
-    func next() { command("next track") }
-    func previous() { command("previous track") }
+    func next() { forward = true; command("next track") }
+    func previous() { forward = false; command("previous track") }
 
     func seek(_ seconds: Double) {
         let s = max(0, min(seconds, duration))
@@ -517,6 +588,7 @@ struct IslandShape: Shape {
 
 struct Bars: View {
     let levels: [Float]
+    var color: Color = Color(red: 0.11, green: 0.73, blue: 0.33)
     let count: Int
     let width: CGFloat
     let height: CGFloat
@@ -524,8 +596,7 @@ struct Bars: View {
         HStack(alignment: .center, spacing: width * 0.6) {
             ForEach(0..<count, id: \.self) { i in
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(red: 0.45, green: 1, blue: 0.6), Color(red: 0.11, green: 0.73, blue: 0.33)],
-                                         startPoint: .top, endPoint: .bottom))
+                    .fill(LinearGradient(colors: [color, color.opacity(0.65)], startPoint: .top, endPoint: .bottom))
                     .frame(width: width, height: max(width, height * CGFloat(level(i))))
             }
         }
@@ -647,11 +718,31 @@ struct IslandView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: model.expanded)
     }
 
+    /// New cover and text slide in from the side the music moved to, the old ones slide out the other way
+    private var change: AnyTransition {
+        let d: CGFloat = spotify.forward ? 1 : -1
+        return .asymmetric(
+            insertion: .offset(x: 36 * d).combined(with: .scale(scale: 0.6)).combined(with: .opacity),
+            removal: .offset(x: -36 * d).combined(with: .scale(scale: 0.6)).combined(with: .opacity))
+    }
+
+    private var textChange: AnyTransition {
+        let d: CGFloat = spotify.forward ? 1 : -1
+        return .asymmetric(
+            insertion: .offset(x: 28 * d).combined(with: .opacity)
+                .animation(.spring(response: 0.5, dampingFraction: 0.85).delay(0.06)),
+            removal: .offset(x: -28 * d).combined(with: .opacity))
+    }
+
     private var collapsed: some View {
         HStack {
-            Artwork(image: spotify.artwork, size: notchHeight - 12)
+            ZStack {
+                Artwork(image: spotify.artwork, size: notchHeight - 12)
+                    .id(spotify.trackKey)
+                    .transition(change)
+            }
             Spacer()
-            Bars(levels: model.levels, count: 4, width: 3, height: notchHeight - 16)
+            Bars(levels: model.levels, color: spotify.accent, count: 4, width: 3, height: notchHeight - 16)
                 .padding(.trailing, 2)
         }
         .padding(.horizontal, 10)
@@ -662,27 +753,43 @@ struct IslandView: View {
         VStack(spacing: 8) {
             Color.clear.frame(height: max(notchHeight - 10, 0))      // the camera notch lives here
             HStack(spacing: 12) {
-                Artwork(image: spotify.artwork, size: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(spotify.title).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                    Text(spotify.artist).font(.system(size: 12)).foregroundColor(.gray).lineLimit(1)
+                ZStack {
+                    Artwork(image: spotify.artwork, size: 52)
+                        .shadow(color: spotify.accent.opacity(0.35), radius: 8)
+                        .id(spotify.trackKey)
+                        .transition(change)
                 }
-                Spacer(minLength: 8)
-                Bars(levels: model.levels, count: 6, width: 3.5, height: 26)
+                .frame(width: 52, height: 52)
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(spotify.title).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                        Text(spotify.artist).font(.system(size: 12)).foregroundColor(.gray).lineLimit(1)
+                    }
+                    .id(spotify.trackKey)
+                    .transition(textChange)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                Bars(levels: model.levels, color: spotify.accent, count: 6, width: 3.5, height: 26)
             }
             ProgressBar(spotify: spotify)
-            HStack(spacing: 6) {
-                IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? .green : .gray) { spotify.toggleShuffle() }
-                Spacer()
-                IconButton(symbol: "backward.fill", size: 17) { spotify.previous() }
-                IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22) {
-                    spotify.playPause(); model.update()
+            // The transport sits exactly in the middle, whatever is on the sides
+            ZStack {
+                HStack(spacing: 2) {
+                    IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
+                               tint: spotify.likedPressed ? spotify.accent : .gray) { spotify.like() }
+                    Spacer()
+                    IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? spotify.accent : .gray) { spotify.toggleShuffle() }
+                    IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? spotify.accent : .gray) { spotify.toggleRepeat() }
                 }
-                IconButton(symbol: "forward.fill", size: 17) { spotify.next() }
-                Spacer()
-                IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? .green : .gray) { spotify.toggleRepeat() }
-                IconButton(symbol: spotify.likedPressed ? "heart.fill" : "heart", size: 14,
-                           tint: spotify.likedPressed ? .green : .gray) { spotify.like() }
+                HStack(spacing: 10) {
+                    IconButton(symbol: "backward.fill", size: 17) { spotify.previous() }
+                    IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22) {
+                        spotify.playPause(); model.update()
+                    }
+                    .frame(width: 44)
+                    IconButton(symbol: "forward.fill", size: 17) { spotify.next() }
+                }
             }
         }
         .padding(.horizontal, 20)
