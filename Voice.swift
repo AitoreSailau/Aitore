@@ -703,7 +703,7 @@ final class VoiceAssistant: ObservableObject {
     @Published private(set) var status = ""      // shown in the island for a moment after a command
 
     private let spotify: Spotify
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?      // polls the end-of-phrase conditions
@@ -772,13 +772,15 @@ final class VoiceAssistant: ObservableObject {
         lastLoud = Date(); lastPartial = Date(); startedAt = Date()
         finishing = false
 
+        // A fresh engine each time: an old one remembers the format of the previous microphone, and a tap
+        // with a format that no longer fits (headphones connected since) crashes the app
+        engine = AVAudioEngine()
         let input = engine.inputNode
-        input.removeTap(onBus: 0)
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             spotify.duck(false); show("Микрофон не найден"); request = nil; return
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak req] buf, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self, weak req] buf, _ in
             req?.append(buf)
             self?.measure(buf)
         }

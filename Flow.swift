@@ -15,11 +15,13 @@ enum BarColors: Int, CaseIterable {
 enum Palette {
     /// The palette as a closed ring of colours for gradients
     static func ring(_ palette: [NSColor]) -> [NSColor] {
-        let p = palette.map { $0.usingColorSpace(.deviceRGB) ?? .white }
-        guard let c = p.first else { return [.white] }
+        // Only RGB colours in here: asking a grey-scale NSColor for its red component raises an
+        // exception, and one of those in the middle of a view update freezes the whole interface
+        let p = palette.map { rgb($0) }
+        guard let c = p.first else { return [white] }
         if p.count == 1 {
             // One colour on the cover: its own neighbours, so that there is something to see
-            if c.saturationComponent < 0.1 { return [c, NSColor(deviceWhite: 0.55, alpha: 1)] }
+            if c.saturationComponent < 0.1 { return [c, NSColor(deviceRed: 0.55, green: 0.55, blue: 0.55, alpha: 1)] }
             return [c, shade(c, hue: 0.045, saturation: 0.75), c, shade(c, hue: -0.045, saturation: 1.1)]
         }
         var out: [NSColor] = []
@@ -28,10 +30,13 @@ enum Palette {
             out.append(a)
             // Red to green through a mix would show an orange that is not on the cover: go through a pale tint
             let d = abs(a.hueComponent - b.hueComponent)
-            if min(d, 1 - d) > 0.17 { out.append(mix(mix(a, b, 0.5), NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1), 0.7)) }
+            if min(d, 1 - d) > 0.17 { out.append(mix(mix(a, b, 0.5), white, 0.7)) }
         }
         return out
     }
+
+    private static let white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
+    static func rgb(_ c: NSColor) -> NSColor { c.usingColorSpace(.deviceRGB) ?? white }
 
     /// Colour at `t` (0...1, wraps) on a ring
     static func at(_ ring: [NSColor], _ t: CGFloat) -> NSColor {
@@ -39,8 +44,9 @@ enum Palette {
         return mix(ring[i], ring[(i + 1) % ring.count], x - x.rounded(.down))
     }
 
-    static func mix(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> NSColor {
-        NSColor(deviceRed: a.redComponent + (b.redComponent - a.redComponent) * t,
+    static func mix(_ x: NSColor, _ y: NSColor, _ t: CGFloat) -> NSColor {
+        let a = rgb(x), b = rgb(y)
+        return NSColor(deviceRed: a.redComponent + (b.redComponent - a.redComponent) * t,
                 green: a.greenComponent + (b.greenComponent - a.greenComponent) * t,
                 blue: a.blueComponent + (b.blueComponent - a.blueComponent) * t, alpha: 1)
     }

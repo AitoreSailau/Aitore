@@ -708,10 +708,13 @@ final class IslandModel: ObservableObject {
 
     private func receive(_ l: [Float]) {
         guard spectrum.running else { return }
-        if l.contains(where: { $0 > 0.02 }) { lastNonSilent = Date(); realSpectrum = true }
+        if l.contains(where: { $0 > 0.02 }) { 
+            lastNonSilent = Date()
+            if !realSpectrum { realSpectrum = true }     // published: setting it 24 times a second redrew the island each time
+        }
         // Tap delivers only silence for a while (no "System Audio Recording" access, or a quiet track)
         if Date().timeIntervalSince(lastNonSilent) > 4, Date().timeIntervalSince(startedAt) > 4 {
-            realSpectrum = false
+            if realSpectrum { realSpectrum = false }
         }
         if realSpectrum { send(l) }
     }
