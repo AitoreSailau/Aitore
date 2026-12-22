@@ -210,6 +210,9 @@ final class SpotifyAPI {
     }
 
     /// The user's playlists (up to 200), cached for 10 minutes
+    /// Names the speech recognizer should expect (own playlists), if already loaded
+    var knownPlaylistNames: [String] { (myPlaylists ?? []).prefix(60).map { $0.name } }
+
     private func loadMyPlaylists(done: @escaping ([(name: String, uri: String)]) -> Void) {
         if let p = myPlaylists, Date().timeIntervalSince(myPlaylistsAt) < 600 { done(p); return }
         var all: [(name: String, uri: String)] = []
@@ -501,8 +504,17 @@ final class VoiceAssistant: ObservableObject {
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private var silenceTimer: Timer?
+    private var silenceTimer: Timer?      // polls the end-of-phrase conditions
     private var maxTimer: Timer?
+    // End of phrase is decided from the microphone level as well as from the recognizer's partial
+    // results: on-device partial results can lag more than a second behind the voice.
+    private let levelLock = NSLock()
+    private var noiseFloor: Float = 0
+    private var levelSamples = 0
+    private var lastLoud = Date()
+    private var lastPartial = Date()
+    private var startedAt = Date()
+    private var finishing = false
     private var statusTimer: Timer?
 
     init(spotify: Spotify) { self.spotify = spotify }
@@ -528,40 +540,83 @@ final class VoiceAssistant: ObservableObject {
         }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
+        req.taskHint = .search
         if rec.supportsOnDeviceRecognition { req.requiresOnDeviceRecognition = true }   // audio stays on the Mac
+        // Names it should expect: the current artist and album, the user's playlists, command words
+        var hints = ["Spotify", "плейлист", "альбом", "любимые треки", "лайк", "следующий трек", "пауза"]
+        if !spotify.artist.isEmpty { hints.append(spotify.artist) }
+        if !spotify.album.isEmpty { hints.append(spotify.album) }
+        hints += SpotifyAPI.shared.knownPlaylistNames
+        req.contextualStrings = Array(hints.prefix(100))
         request = req
+
+        Self.sound("Tink")                                   // started listening (before the mic opens, so it isn't heard)
+        spotify.duck(true)
+        levelLock.lock(); noiseFloor = 0; levelSamples = 0; levelLock.unlock()
+        lastLoud = Date(); lastPartial = Date(); startedAt = Date()
+        finishing = false
+
         let input = engine.inputNode
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { [weak req] buf, _ in
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            spotify.duck(false); show("Микрофон не найден"); request = nil; return
+        }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, weak req] buf, _ in
             req?.append(buf)
+            self?.measure(buf)
         }
         engine.prepare()
         do { try engine.start() } catch { show("Микрофон не запускается"); cleanup(); return }
         transcript = ""
         status = ""
         listening = true
-        Self.sound("Tink")                                   // started listening
         task = rec.recognitionTask(with: req) { [weak self] result, error in
             DispatchQueue.main.async {
                 guard let self = self, self.listening else { return }
                 if let r = result {
-                    self.transcript = r.bestTranscription.formattedString
-                    self.armSilence(r.isFinal ? 0.1 : 1.4)
+                    let t = r.bestTranscription.formattedString
+                    if t != self.transcript { self.transcript = t; self.lastPartial = Date() }
+                    if r.isFinal { self.finish() }
                 }
                 if error != nil && result == nil { self.finish() }
             }
         }
-        armSilence(5)                                        // nothing said at all
-        maxTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in self?.finish() }
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.checkEnd() }
+        maxTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.finish() }
     }
 
-    private func armSilence(_ s: TimeInterval) {
-        silenceTimer?.invalidate()
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in self?.finish() }
+    /// Microphone level (RMS of the first channel); the first ~0.3 s sets the room's noise floor
+    private func measure(_ buf: AVAudioPCMBuffer) {
+        guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
+        let n = Int(buf.frameLength)
+        var sum: Float = 0
+        for i in 0..<n { sum += ch[i] * ch[i] }
+        let rms = (sum / Float(n)).squareRoot()
+        levelLock.lock()
+        levelSamples += 1
+        if levelSamples <= 12 { noiseFloor = max(noiseFloor, rms) }
+        let loud = levelSamples > 12 && rms > max(noiseFloor * 2.5, 0.006)
+        levelLock.unlock()
+        if loud { DispatchQueue.main.async { self.lastLoud = Date() } }
+    }
+
+    private func checkEnd() {
+        guard listening, !finishing else { return }
+        let now = Date()
+        if transcript.isEmpty {
+            if now.timeIntervalSince(startedAt) > 6 { finish() }          // nothing said at all
+            return
+        }
+        let quietVoice = now.timeIntervalSince(lastLoud) > 1.1
+        let quietText = now.timeIntervalSince(lastPartial)
+        // Done when the voice has stopped and the text has settled, or the text hasn't changed for long
+        if (quietVoice && quietText > 0.7) || quietText > 2.2 { finish() }
     }
 
     private func cleanup() {
         silenceTimer?.invalidate(); maxTimer?.invalidate()
+        spotify.duck(false)
         if engine.isRunning { engine.stop() }
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
@@ -572,6 +627,15 @@ final class VoiceAssistant: ObservableObject {
 
     func finish() {
         guard listening else { return }
+        if !finishing, task != nil, !transcript.isEmpty {
+            // Close the mic and give the recognizer a moment for its final, more accurate text
+            finishing = true
+            if engine.isRunning { engine.stop() }
+            engine.inputNode.removeTap(onBus: 0)
+            request?.endAudio()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.finish() }
+            return
+        }
         let phrase = transcript
         cleanup()
         guard !phrase.isEmpty else { Self.sound("Funk"); show("Ничего не услышал"); return }

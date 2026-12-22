@@ -281,6 +281,20 @@ final class Spotify: ObservableObject {
         repeating.toggle()
     }
 
+    /// Music is turned down while the voice assistant listens, so the microphone hears the voice, not the song
+    private var duckedFrom: Int?
+    func duck(_ on: Bool) {
+        if on {
+            guard duckedFrom == nil, playing,
+                  let v = run("tell application \"Spotify\" to (sound volume as text)").flatMap({ Int($0) }), v > 15 else { return }
+            duckedFrom = v
+            command("set sound volume to \(max(8, v / 5))")
+        } else if let v = duckedFrom {
+            duckedFrom = nil
+            command("set sound volume to \(v)")
+        }
+    }
+
     func toggleShuffle() {
         command("set shuffling to \(!shuffling)")
         shuffling.toggle()
