@@ -34,15 +34,15 @@ A macOS menu bar app that turns the notch into a Spotify player with karaoke, an
 
 ## Install
 
-1. Download `Sabina.zip` from [Releases](../../releases) (or from the latest **Actions** run → Artifacts).
-2. Unzip, drag `Sabina.app` to `/Applications`.
-3. The app is not notarized. First launch: right-click → **Open** → **Open**.
+1. Download `Sabina.dmg` from [Releases](../../releases/latest) and open it.
+2. Drag **Sabina** onto **Applications**.
+3. The app is not notarized, so macOS blocks the first launch: open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** (before macOS 15: right-click the app → **Open**).
    If macOS says the app is damaged: `xattr -dr com.apple.quarantine /Applications/Sabina.app`
 4. Grant **System Settings → Privacy & Security → Input Monitoring** to Sabina, then relaunch it.
 
 Requires macOS 12+ (the equalizer follows the real sound from macOS 14.2) and a MacBook with a Force Touch trackpad (2015 or newer).
 
-From the first release that has the updater (1.2) on, new versions install themselves. The app has to live somewhere you can write to (`/Applications` is fine) and must not be run straight from the downloaded zip.
+From the first release that has the updater (1.2) on, new versions install themselves. The app has to live somewhere you can write to (`/Applications` is fine) and must not be run straight from the disk image.
 
 ## Build
 
@@ -54,7 +54,7 @@ Needs Xcode Command Line Tools (`xcode-select --install`).
 
 ### Releasing a new version
 
-Push a tag: `git tag v2.1 && git push origin v2.1`. GitHub Actions builds the app, sets its version to `2.1`, signs it and attaches `Sabina.zip` to a release. Running copies pick it up on their next check.
+Push a tag: `git tag v2.1 && git push origin v2.1`. GitHub Actions builds the app, sets its version to `2.1`, signs it and attaches `Sabina.dmg` (for people) and `Sabina.zip` (for the updater) to a release. Running copies pick it up on their next check.
 
 ### Signing and the updater
 
@@ -78,7 +78,7 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 
 Подробный гид с картинками: **[docs/GUIDE.md](docs/GUIDE.md)**.
 
-Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Sabina → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Sabina.zip` из Releases, открой правым кликом → «Открыть» и дай доступ Input Monitoring.
+Menu bar приложение для Mac: плеер Spotify у выреза с караоке, темами, голосовым помощником и экраном блокировки. При печати трекпад вибрирует (Enter — длинная затухающая вибрация, пробел — серия быстрых), а подсветка клавиатуры на Enter/пробел мгновенно гаснет и плавно загорается. Также есть вибрация при касании трекпада, при зуме щипком и при свайпе тремя пальцами. Всё настраивается в меню значка Sabina → «Настройки…». Приложение само обновляется: раз в 6 часов проверяет Releases на GitHub и ставит новую сборку, если она подписана тем же сертификатом (выпуск версии: `git tag v2.1 && git push origin v2.1`). Установка: скачай `Sabina.dmg` из Releases, перетащи Sabina в «Программы» и дай доступ Input Monitoring.
 
 ## License
 
