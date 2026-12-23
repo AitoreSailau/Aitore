@@ -774,7 +774,7 @@ struct ProgressBar: View {
                         Group { if let f = flow { FlowView(style: f).clipShape(Capsule()) } else { Capsule().fill(spotify.accent) } }
                             .frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
                     }
-                    .frame(height: dragValue == nil ? 4 : 6)
+                    .frame(height: dragValue == nil ? (snow ? 5 : 4) : 6)
                     .overlay { if snow { BarSnow().fill(SnowColor.fill).transition(.opacity) } }
                     .animation(.easeInOut(duration: 0.5), value: snow)
                     .frame(maxHeight: .infinity)

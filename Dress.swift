@@ -49,26 +49,25 @@ struct CoverHat: View {
     }
 }
 
-/// Snow lying on a horizontal bar whose top edge is the top of the rectangle. It grows upwards out of it.
+/// A few small drifts on a horizontal bar whose top edge is the top of the rectangle. They only grow
+/// upwards and leave most of the edge bare: the bar itself has to stay readable
 struct BarSnow: Shape {
-    var height: CGFloat = 6
+    var height: CGFloat = 3.6
     func path(in r: CGRect) -> Path {
-        // Slow waves of different lengths: drifts of different heights with a few thin places between them
-        func wave(_ x: CGFloat) -> CGFloat {
-            0.5 + 0.27 * sin(x / 17 + 0.8) + 0.16 * sin(x / 7.3 + 2.1) + 0.12 * sin(x / 41)
-        }
-        func drip(_ x: CGFloat) -> CGFloat { pow(max(sin(x / 5.2 + 1.5 * sin(x / 23)), 0), 3) }
-        func edge(_ x: CGFloat) -> CGFloat {          // rounded ends
-            let d = min(x - r.minX, r.maxX - x) / 7
-            return d >= 1 ? 1 : sqrt(max(1 - (1 - d) * (1 - d), 0))
-        }
         var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.minY + 0.6))
-        var x = r.minX
-        while x < r.maxX { p.addLine(to: CGPoint(x: x, y: r.minY + 0.4 - height * edge(x) * max(wave(x), 0.15))); x += 1 }
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY + 0.6))
-        while x > r.minX { p.addLine(to: CGPoint(x: min(x, r.maxX), y: r.minY + 0.6 + 1.6 * edge(min(x, r.maxX)) * drip(x))); x -= 1 }
-        p.closeSubpath()
+        // Uneven steps and sizes, the same every time
+        let gaps: [CGFloat] = [26, 40, 18, 52, 30, 44], widths: [CGFloat] = [34, 18, 46, 24, 38, 16]
+        var x = r.minX + 5, n = 0
+        while x + 12 < r.maxX - 5 {
+            let w = min(widths[n % widths.count], r.maxX - 5 - x), h = height * (0.6 + 0.4 * w / 46)
+            // One side steeper than the other, turned around every time
+            let top = x + w * (n % 2 == 0 ? 0.36 : 0.64)
+            p.move(to: CGPoint(x: x, y: r.minY + 0.3))
+            p.addCurve(to: CGPoint(x: top, y: r.minY - h), control1: CGPoint(x: x + w * 0.10, y: r.minY - h * 0.35), control2: CGPoint(x: top - w * 0.18, y: r.minY - h))
+            p.addCurve(to: CGPoint(x: x + w, y: r.minY + 0.3), control1: CGPoint(x: top + w * 0.18, y: r.minY - h), control2: CGPoint(x: x + w * 0.90, y: r.minY - h * 0.35))
+            p.closeSubpath()
+            x += w + gaps[n % gaps.count]; n += 1
+        }
         return p
     }
 }
