@@ -31,12 +31,17 @@ final class LyricsPrefs: ObservableObject {
     @Published var mistMotion = d.object(forKey: "lyricsMistMotion") as? Double ?? 50 { didSet { Self.d.set(mistMotion, forKey: "lyricsMistMotion") } }
     /// 0...100: how fast the dots change places; 0: they stand still
     @Published var mistDance = d.object(forKey: "lyricsMistDance") as? Double ?? 50 { didSet { Self.d.set(mistDance, forKey: "lyricsMistDance") } }
+    /// 0...100: height of the waves in the dots, strength of their pulse; each can be switched off
+    @Published var mistPulse = d.object(forKey: "lyricsMistPulse") as? Double ?? 60 { didSet { Self.d.set(mistPulse, forKey: "lyricsMistPulse") } }
+    @Published var wavesOn = d.object(forKey: "lyricsWavesOn") as? Bool ?? true { didSet { Self.d.set(wavesOn, forKey: "lyricsWavesOn") } }
+    @Published var pulseOn = d.object(forKey: "lyricsPulseOn") as? Bool ?? true { didSet { Self.d.set(pulseOn, forKey: "lyricsPulseOn") } }
+    @Published var mistWaves = d.object(forKey: "lyricsMistWaves") as? Double ?? 60 { didSet { Self.d.set(mistWaves, forKey: "lyricsMistWaves") } }
     /// No background at all: only the glowing text is on screen
     var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true }
 }
 
 final class Lyrics: ObservableObject {
@@ -211,7 +216,7 @@ struct LyricsView: View {
                 Color.black.opacity(0.28)
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
-                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, playing: spotify.playing && background > 0))
+                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, waves: prefs.wavesOn ? prefs.mistWaves : 0, pulse: prefs.pulseOn ? prefs.mistPulse : 0, playing: spotify.playing && background > 0))
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
                     .allowsHitTesting(false)
