@@ -29,12 +29,14 @@ final class LyricsPrefs: ObservableObject {
     @Published var mistPace = d.object(forKey: "lyricsMistPace") as? Double ?? 40 { didSet { Self.d.set(mistPace, forKey: "lyricsMistPace") } }
     /// 0...100: how fast the mist drifts
     @Published var mistMotion = d.object(forKey: "lyricsMistMotion") as? Double ?? 50 { didSet { Self.d.set(mistMotion, forKey: "lyricsMistMotion") } }
+    /// 0...100: height of the waves that run through the dots now and then
+    @Published var mistWave = d.object(forKey: "lyricsMistWave") as? Double ?? 50 { didSet { Self.d.set(mistWave, forKey: "lyricsMistWave") } }
     /// No background at all: only the glowing text is on screen
     var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistWave = 50 }
 }
 
 final class Lyrics: ObservableObject {
@@ -209,7 +211,7 @@ struct LyricsView: View {
                 Color.black.opacity(0.28)
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
-                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, playing: spotify.playing && background > 0))
+                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, wave: prefs.mistWave, playing: spotify.playing && background > 0))
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
                     .allowsHitTesting(false)

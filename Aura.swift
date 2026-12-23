@@ -5,7 +5,7 @@ import SwiftUI
 //
 // Mist in several colours of the cover drifts behind the text and lights up a grid of small dots where
 // it is dense. The dots are three grids, one in the gaps of the other and each in its own colour, which makes them
-// shimmer. As in Flow.swift everything that moves is a Core Animation animation, played by the render
+// shimmer; now and then a wave runs through them. As in Flow.swift everything that moves is a Core Animation animation, played by the render
 // server while music plays; on pause it stands still.
 
 /// What lies behind the lyrics
@@ -19,6 +19,7 @@ struct AuraStyle: Equatable {
     var dots: Double            // 0...100, how bright they are
     var pace: Double            // 0...100, how fast the colours change; 0: they stay
     var motion: Double          // 0...100, how fast the mist drifts
+    var wave: Double            // 0...100, how high the waves in the dots go
     var playing: Bool
 
     /// 0.3...2.5
@@ -67,8 +68,6 @@ struct AuraView: NSViewRepresentable {
                     add(c, to: lit, bright: true)
                 }
                 mask.anchorPoint = .zero
-                mask.contentsScale = 2
-                mask.contentsGravity = .bottomLeft
                 lit.mask = mask
                 root.addSublayer(lit)
                 grids.append((lit, mask))
@@ -148,8 +147,8 @@ struct AuraView: NSViewRepresentable {
             m.add(a, forKey: "creep")
 
             // On top of that every colour goes round a tiny circle, a third of a turn after the one before:
-            // neighbours come closer and part again, by at most 2 of the 3 points between them
-            let turn = CAKeyframeAnimation(keyPath: "position"), n = 24, r: CGFloat = 1.15
+            // neighbours come closer and part again, by at most half of the 3 points between them
+            let turn = CAKeyframeAnimation(keyPath: "position"), n = 24, r: CGFloat = 0.95
             turn.values = (0...n).map { k -> NSValue in
                 let t = 2 * CGFloat.pi * (CGFloat(k) / CGFloat(n) + third)
                 return NSValue(point: CGPoint(x: r * cos(t), y: r * sin(t)))
@@ -161,32 +160,72 @@ struct AuraView: NSViewRepresentable {
             m.add(turn, forKey: "turn")
         }
 
-        /// One picture of the dots for all grids, a little larger than needed: resizing seldom redraws it
+        /// Every row of dots is a layer of its own, all with the same picture: so a wave can run through
+        /// them. A little larger than needed, resizing seldom has to do it again
         private func drawGrids() {
             let need = CGSize(width: bounds.width + 6 * Self.step, height: bounds.height + 6 * Self.step)
             guard bounds.width > 0, need.width > gridSize.width || need.height > gridSize.height else { return }
             let size = CGSize(width: (need.width / 200).rounded(.up) * 200, height: (need.height / 200).rounded(.up) * 200)
-            guard let ctx = CGContext(data: nil, width: Int(size.width) * 2, height: Int(size.height) * 2, bitsPerComponent: 8, bytesPerRow: 0,
+            let u = Self.along, v = Self.across, r: CGFloat = 1.45, high: CGFloat = 4
+            let dots = Int(size.width / u.x) + 3, length = CGFloat(dots) * Self.step
+            guard let ctx = CGContext(data: nil, width: Int(length * 2), height: Int(high * 2), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
             ctx.scaleBy(x: 2, y: 2)
             ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            let u = Self.along, v = Self.across, r: CGFloat = 1.45
-            let rows = Int(size.height / v.y) + Int(size.width * u.y / u.x / v.y) + 4
-            for b in -rows...rows {
-                // Only the part of the row that crosses the picture
-                let first = Int(((-r - CGFloat(b) * v.x) / u.x).rounded(.down)), last = Int(((size.width + r - CGFloat(b) * v.x) / u.x).rounded(.up))
-                guard first <= last else { continue }
-                for a in first...last {
-                    let p = CGPoint(x: CGFloat(a) * u.x + CGFloat(b) * v.x, y: CGFloat(a) * u.y + CGFloat(b) * v.y)
-                    if p.y > -r, p.y < size.height + r { ctx.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)) }
-                }
-                ctx.fillPath()
-            }
+            for a in 0..<dots { ctx.addEllipse(in: CGRect(x: (CGFloat(a) + 0.5) * Self.step - r, y: high / 2 - r, width: 2 * r, height: 2 * r)) }
+            ctx.fillPath()
             guard let image = ctx.makeImage() else { return }
             gridSize = size
+            // Distance between two rows along a vertical line; the rows rise to the right
+            let gap = v.y - v.x * u.y / u.x
+            let first = -Int(size.width * u.y / u.x / gap) - 2, last = Int(size.height / gap) + 2
             for g in grids {
-                g.mask.contents = image
                 g.mask.bounds = CGRect(origin: .zero, size: size)
+                g.mask.sublayers = (first...last).map { b in
+                    let l = CALayer(), start = ((-CGFloat(b) * v.x) / u.x).rounded(.down) - 1
+                    l.contents = image
+                    l.contentsScale = 2
+                    l.bounds = CGRect(x: 0, y: 0, width: length, height: high)
+                    l.anchorPoint = CGPoint(x: 0.5 / CGFloat(dots), y: 0.5)        // the first dot
+                    l.position = CGPoint(x: start * u.x + CGFloat(b) * v.x, y: start * u.y + CGFloat(b) * v.y)
+                    l.setAffineTransform(CGAffineTransform(rotationAngle: Self.slant))
+                    l.allowsEdgeAntialiasing = false
+                    return l
+                }
+            }
+            makeWaves(style?.wave ?? 0)
+        }
+
+        // MARK: Waves
+
+        private static let calm = 14.0, passing = 5.2       // seconds from one wave to the next; that one row is moving
+        /// Now and then a wave runs up through the rows. Like water each dot moves on a flat ellipse, first
+        /// more and then less, and comes to rest where it was. The path is worked out once and repeated
+        private func makeWaves(_ amount: Double) {
+            let high = CGFloat(amount) / 100 * 9, n = 96, speed = 115.0         // points, steps, points a second
+            let path: [NSValue] = (0...n).map { k in
+                let t = Double(k) / Double(n) * Self.calm
+                guard t < Self.passing else { return NSValue(point: .zero) }
+                let swell = CGFloat(pow(sin(.pi * t / Self.passing), 2)), turn = CGFloat(2 * .pi * t / 2.6)
+                let up = high * swell * sin(turn), side = high * 0.6 * swell * cos(turn)
+                return NSValue(point: CGPoint(x: side * cos(Self.slant) - up * sin(Self.slant), y: side * sin(Self.slant) + up * cos(Self.slant)))
+            }
+            let rows = Self.step * sin(.pi / 3)          // distance between two rows
+            for (i, g) in grids.enumerated() {
+                for (b, l) in (g.mask.sublayers ?? []).enumerated() {
+                    l.removeAnimation(forKey: "wave")
+                    guard amount > 0 else { continue }
+                    let late = Double((CGFloat(b) + CGFloat(i) / 3) * rows) / speed
+                    let a = CAKeyframeAnimation(keyPath: "position")
+                    a.values = path
+                    a.isAdditive = true
+                    a.duration = Self.calm
+                    a.timeOffset = Self.calm - late.truncatingRemainder(dividingBy: Self.calm)
+                    a.beginTime = 0.001        // the same clock for all rows, whenever they were made
+                    a.repeatCount = .infinity
+                    a.isRemovedOnCompletion = false
+                    l.add(a, forKey: "wave")
+                }
             }
         }
 
@@ -200,6 +239,7 @@ struct AuraView: NSViewRepresentable {
             CATransaction.begin(); CATransaction.setDisableActions(true)
             for g in grids { g.lit.opacity = Float(s.dots / 100); g.lit.isHidden = s.dots <= 0 }
             CATransaction.commit()
+            if old?.wave != s.wave { makeWaves(s.wave) }
             run(s.playing ? s.speed : 0)
         }
 
