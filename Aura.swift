@@ -418,14 +418,25 @@ struct AuraView: NSViewRepresentable {
             flow(dt, (spectrum, SIMD2(b.note, lead)))
         }
 
+        private func breath() -> [Float] {
+            let t = Float(clocks.w)
+            var out = [Float](repeating: 0.16, count: 64)
+            for i in 0..<64 {
+                let x = Float(i)
+                let slow: Float = sinf(t * 0.37 + x * 0.09), quick: Float = sinf(t * 0.8 + x * 0.21)
+                out[i] += 0.10 * slow * quick
+            }
+            return out
+        }
+
         /// Moves the picture of the last seconds on by the time that has passed
         private func flow(_ dt: Double, _ new: ([Float], SIMD2<Float>)?) {
             // No sound to be heard, for want of permission for example: the shapes breathe a little
-            let spectrum = new?.0 ?? (0..<64).map { 0.16 + 0.10 * sin(Float(clocks.w) * 0.8 + Float($0) * 0.21) * sin(Float(clocks.w) * 0.37 + Float($0) * 0.09) }
+            let spectrum = new?.0 ?? breath()
             slide += dt / Self.rowTime
             while slide >= 1 {
                 slide -= 1
-                rows.withUnsafeMutableBufferPointer { p in memmove(p.baseAddress! + 64, p.baseAddress!, 63 * 64 * 4) }
+                rows.withUnsafeMutableBufferPointer { p in _ = memmove(p.baseAddress! + 64, p.baseAddress!, 63 * 64 * 4) }
                 trail.removeLast(); trail.insert(trail[0], at: 0)
             }
             // The newest row is alive until the next one comes
