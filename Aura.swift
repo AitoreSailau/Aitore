@@ -146,6 +146,19 @@ struct AuraView: NSViewRepresentable {
             a.repeatCount = .infinity
             a.isRemovedOnCompletion = false
             m.add(a, forKey: "creep")
+
+            // On top of that every colour goes round a tiny circle, a third of a turn after the one before:
+            // neighbours come closer and part again, by at most 2 of the 3 points between them
+            let turn = CAKeyframeAnimation(keyPath: "position"), n = 24, r: CGFloat = 1.15
+            turn.values = (0...n).map { k -> NSValue in
+                let t = 2 * CGFloat.pi * (CGFloat(k) / CGFloat(n) + third)
+                return NSValue(point: CGPoint(x: r * cos(t), y: r * sin(t)))
+            }
+            turn.isAdditive = true
+            turn.duration = 5
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            m.add(turn, forKey: "turn")
         }
 
         /// One picture of the dots for all grids, a little larger than needed: resizing seldom redraws it
