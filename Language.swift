@@ -81,7 +81,7 @@ private let english: [String: String] = [
         "If several play, the one started last is shown. Videos, calls and podcasts are not.\nIn a browser, music is recognized by its artist and album.",
     "Цвета из обложки": "Colors from the cover", "Полоски эквалайзера": "Equalizer bars", "Один цвет": "One color", "Свой у каждой полоски": "One for each bar", "Градиент": "Gradient",
     "Цвета полосок переливаются": "Bar colors flow", "Градиент на кнопках и ползунке": "Gradient on buttons and slider",
-    "Туман с точками": "Mist with dots", "Переливы": "Flowing colors", "Точки": "Dots", "Скорость тумана": "Mist speed", "Волны и пульсация": "Waves and pulse", "Смена цвета": "Color change",
+    "Туман с точками": "Mist with dots", "Переливы": "Flowing colors", "Точки": "Dots", "Скорость тумана": "Mist speed", "Движение точек": "Movement of the dots", "Смена цвета": "Color change",
     "Эти четыре настройки — для «Тумана». Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.": "These four settings are for the mist. The colors come from the cover\nand change slowly; 0% keeps them. On pause everything stands still.", "Скорость перелива": "Flow speed",
     "Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется.": "If the cover has one color, its shades are used. Nothing moves on pause.",
     "Свёрнутый": "Collapsed", "Раскрытый": "Expanded", "Ширина по бокам выреза": "Width beside the notch", "Высота ниже выреза": "Height below the notch", "Ширина": "Width", "Высота": "Height",

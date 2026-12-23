@@ -4,8 +4,8 @@ import SwiftUI
 // MARK: - "Mist" background of the lyrics
 //
 // Mist in several colours of the cover drifts behind the text and lights up a grid of small dots where
-// it is dense. The dots are three grids, one in the gaps of the other and each in its own colour, which makes them
-// shimmer; now and then the water is cut and waves run away from the line. As in Flow.swift everything that moves is a Core Animation animation, played by the render
+// it is dense. The dots have three colours and change places in straight rows, past each other. As in
+// Flow.swift everything that moves is worked out once and then repeated endlessly by the render
 // server while music plays; on pause it stands still.
 
 /// What lies behind the lyrics
@@ -19,11 +19,13 @@ struct AuraStyle: Equatable {
     var dots: Double            // 0...100, how bright they are
     var pace: Double            // 0...100, how fast the colours change; 0: they stay
     var motion: Double          // 0...100, how fast the mist drifts
-    var wave: Double            // 0...100, how high the waves in the dots go; 0: no waves and no pulse
+    var dance: Double           // 0...100, how fast the dots change places; 0: they stand still
     var playing: Bool
 
     /// 0.3...2.5
     var speed: Float { Float(0.3 * pow(8.3, min(max(motion, 0), 100) / 100)) }
+    /// Seconds for one turn of the dots, whatever the speed of the mist
+    var turn: Double { (15 - 0.11 * min(max(dance, 0), 100)) * Double(speed) }
     /// Seconds for one round through the colours of the cover, whatever the speed of the mist
     var round: Double? { pace <= 0 ? nil : (150 - 1.25 * min(pace, 100)) * Double(speed) }
 }
@@ -61,7 +63,7 @@ struct AuraView: NSViewRepresentable {
             layer?.addSublayer(root)
             root.addSublayer(haze)
             for c in Self.mist { add(c, to: haze, bright: false) }
-            for (i, s) in Self.shifts.enumerated() {
+            for s in Self.shifts {
                 let lit = CALayer(), mask = CALayer()
                 for var c in Self.mist {
                     c = Cloud(center: c.center, sway: c.sway, radius: c.radius, angle: c.angle, seconds: c.seconds, phase: c.phase + s.phase, hue: c.hue + s.hue, alpha: 1)
@@ -71,7 +73,6 @@ struct AuraView: NSViewRepresentable {
                 lit.mask = mask
                 root.addSublayer(lit)
                 grids.append((lit, mask))
-                creep(mask, i)
             }
             addPulses()
         }
@@ -129,176 +130,112 @@ struct AuraView: NSViewRepresentable {
             }
         }
 
-        // The grid is slanted like in print. One step along either of these brings it onto itself
-        private static let step: CGFloat = 10.5, slant: CGFloat = 0.30
-        private static let along = CGPoint(x: step * cos(slant), y: step * sin(slant))
-        private static let across = CGPoint(x: step * cos(slant + .pi / 3), y: step * sin(slant + .pi / 3))
+        // MARK: Dots
+        //
+        // All dots together form one grid of small triangles, slanted like in print, in which the three
+        // colours take turns. It falls into straight rows in three directions. The dots change places like
+        // dancers: every other row goes one way, the rows between them the other way, each dot past its
+        // neighbours by three places, where one of its own colour stood. So the grid is whole again, and
+        // the next turn follows in the next direction. Rows never cross, so no two dots can touch.
+        // Rows for every direction are laid out once and only shown in turn, all in one endless loop.
 
-        /// The grids stand in each other's gaps, so that no dots touch, and creep together by one step,
-        /// over and over: the seam can't be seen
-        private func creep(_ m: CALayer, _ i: Int) {
-            let u = Self.along, v = Self.across, s = Self.step, third = CGFloat(i) / 3
-            let start = CGPoint(x: -3 * s + (u.x + v.x) * third, y: -3 * s + (u.y + v.y) * third)
-            m.position = start
-            let a = CABasicAnimation(keyPath: "position")
-            a.fromValue = NSValue(point: start)
-            a.toValue = NSValue(point: CGPoint(x: start.x + u.x, y: start.y + u.y))
-            a.duration = 12
-            a.repeatCount = .infinity
-            a.isRemovedOnCompletion = false
-            m.add(a, forKey: "creep")
+        private static let step: CGFloat = 6.06, slant: CGFloat = 0.82, dot: CGFloat = 1.45, rowHeight: CGFloat = 4
+        private static let apart = step * sin(.pi / 3)          // between two rows
 
-            // On top of that every colour goes round a tiny circle, a third of a turn after the one before:
-            // neighbours come closer and part again, by at most half of the 3 points between them
-            let turn = CAKeyframeAnimation(keyPath: "position"), n = 24, r: CGFloat = 0.95
-            turn.values = (0...n).map { k -> NSValue in
-                let t = 2 * CGFloat.pi * (CGFloat(k) / CGFloat(n) + third)
-                return NSValue(point: CGPoint(x: r * cos(t), y: r * sin(t)))
-            }
-            turn.isAdditive = true
-            turn.duration = 5
-            turn.repeatCount = .infinity
-            turn.isRemovedOnCompletion = false
-            m.add(turn, forKey: "turn")
-        }
-
-        /// Size and picture of the rows. A little larger than needed, resizing seldom has to do it again
+        /// Size and rows of the grids. A little larger than needed, resizing seldom has to do it again
         private func drawGrids() {
-            let need = CGSize(width: bounds.width + 6 * Self.step, height: bounds.height + 6 * Self.step)
-            guard bounds.width > 0, need.width > gridSize.width || need.height > gridSize.height else { return }
-            let size = CGSize(width: (need.width / 200).rounded(.up) * 200, height: (need.height / 200).rounded(.up) * 200)
-            let r: CGFloat = 1.45, count = Int(hypot(size.width, size.height) / Self.step) + 4, length = CGFloat(count) * Self.step
-            guard let ctx = CGContext(data: nil, width: Int(length * 2), height: Int(Self.rowHeight * 2), bitsPerComponent: 8, bytesPerRow: 0,
+            guard bounds.width > 0, bounds.width > gridSize.width || bounds.height > gridSize.height else { return }
+            gridSize = CGSize(width: (bounds.width / 150).rounded(.up) * 150, height: (bounds.height / 150).rounded(.up) * 150)
+            let gap = 3 * Self.step, count = Int(hypot(gridSize.width, gridSize.height) / gap) + 5, length = CGFloat(count) * gap
+            guard let ctx = CGContext(data: nil, width: Int((length * 2).rounded(.up)), height: Int(Self.rowHeight * 2), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
             ctx.scaleBy(x: 2, y: 2)
             ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            for a in 0..<count { ctx.addEllipse(in: CGRect(x: (CGFloat(a) + 0.5) * Self.step - r, y: Self.rowHeight / 2 - r, width: 2 * r, height: 2 * r)) }
+            for a in 0..<count {
+                ctx.addEllipse(in: CGRect(x: (CGFloat(a) + 0.5) * gap - Self.dot, y: Self.rowHeight / 2 - Self.dot, width: 2 * Self.dot, height: 2 * Self.dot))
+            }
             ctx.fillPath()
             guard let image = ctx.makeImage() else { return }
-            gridSize = size
-            row = (image, count)
-            wavesEnd = 0
-            layRows(0)
-        }
-
-        private static let rowHeight: CGFloat = 4
-        private var row: (image: CGImage, dots: Int)?
-
-        /// Every row of dots is a layer of its own, all with the same picture: so a wave can run through
-        /// them. The dots form triangles, which makes rows in three directions: the same grid can be cut
-        /// into rows along any of them, and nobody sees the change while it is at rest
-        private func layRows(_ direction: Int) {
-            guard let row = row else { return }
-            let angle = Self.slant + CGFloat(direction) * .pi / 3
-            let e = CGPoint(x: cos(angle), y: sin(angle)), n = CGPoint(x: -e.y, y: e.x), apart = Self.step * sin(.pi / 3)
+            let width = CGFloat(image.width) / 2
             let corners = [CGPoint.zero, CGPoint(x: gridSize.width, y: 0), CGPoint(x: 0, y: gridSize.height), CGPoint(x: gridSize.width, y: gridSize.height)]
-            let up = corners.map { $0.x * n.x + $0.y * n.y }, left = corners.map { $0.x * e.x + $0.y * e.y }.min()!
-            let first = Int((up.min()! / apart).rounded(.down)), last = Int((up.max()! / apart).rounded(.up))
-            rowAngle = angle
-            for g in grids {
+
+            for (color, g) in grids.enumerated() {
                 g.mask.bounds = CGRect(origin: .zero, size: gridSize)
-                g.mask.sublayers = (first...last).map { b in
-                    // Each row starts half a step after the one below
-                    let l = CALayer(), shift = CGFloat(b) * Self.step / 2, along = ((left - shift) / Self.step).rounded(.down) * Self.step + shift
-                    l.contents = row.image
-                    l.contentsScale = 2
-                    l.bounds = CGRect(x: 0, y: 0, width: CGFloat(row.dots) * Self.step, height: Self.rowHeight)
-                    l.anchorPoint = CGPoint(x: 0.5 / CGFloat(row.dots), y: 0.5)        // the first dot
-                    l.position = CGPoint(x: along * e.x + CGFloat(b) * apart * n.x, y: along * e.y + CGFloat(b) * apart * n.y)
-                    l.setAffineTransform(CGAffineTransform(rotationAngle: angle))
-                    return l
-                }
-            }
-        }
-
-        // MARK: Waves
-
-        private var rowAngle: CGFloat = 0
-        private var timer: Timer?
-        private var wavesEnd: CFTimeInterval = 0         // in the time of `root`
-        private static let spread = 105.0, lasting = 5.5       // points a second; seconds one row takes to calm down
-
-        /// Now and then, never twice after the same time. Nothing is computed between two waves
-        private func schedule(first: Bool = false) {
-            timer?.invalidate(); timer = nil
-            guard let s = style, s.playing, s.wave > 0 else { return }
-            let wait = first ? 2.5 : Double.random(in: 9...17) / Double(max(s.speed, 0.3))
-            timer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
-                guard let self = self else { return }
-                if self.window?.occlusionState.contains(.visible) == true { self.cut() }
-                self.schedule()
-            }
-            timer?.tolerance = 0.5
-        }
-        deinit { timer?.invalidate() }
-
-        /// The water is cut along one long line: the rows part from it, and waves run away on both sides,
-        /// lower and lower
-        private func cut() {
-            let now = root.convertTime(CACurrentMediaTime(), from: nil)
-            guard let s = style, row != nil, now >= wavesEnd, bounds.width > 0 else { return }
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            layRows(Int.random(in: 0..<3))
-            let n = CGPoint(x: -sin(rowAngle), y: cos(rowAngle))
-            let from = CGPoint(x: bounds.width * .random(in: 0.25...0.75), y: bounds.height * .random(in: 0.25...0.75))
-            let high = CGFloat(s.wave) / 100 * 13 * .random(in: 0.75...1.1), steps = 44
-            var end = now
-            for g in grids {
-                for l in g.mask.sublayers ?? [] {
-                    let d = (l.position.x + g.mask.position.x - from.x) * n.x + (l.position.y + g.mask.position.y - from.y) * n.y
-                    let a = CAKeyframeAnimation(keyPath: "position"), far = high / (1 + abs(d) / 300) * (d < 0 ? -1 : 1)
-                    a.values = (0...steps).map { k -> NSValue in
-                        // Always away from the line, never across it: so the dots can't run into each other
-                        let t = Double(k) / Double(steps) * Self.lasting
-                        let rest = 1 - pow(t / Self.lasting, 3)
-                        let h = far * CGFloat(exp(-t / 1.9) * (1 - cos(2 * .pi * t / 1.8)) / 2 * rest)
-                        return NSValue(point: CGPoint(x: h * n.x, y: h * n.y))
+                g.mask.position = .zero
+                g.mask.sublayers = (0..<3).map { direction in
+                    let set = CALayer(), angle = Self.slant + CGFloat(direction) * .pi / 3
+                    let e = CGPoint(x: cos(angle), y: sin(angle)), n = CGPoint(x: -e.y, y: e.x)
+                    let up = corners.map { $0.x * n.x + $0.y * n.y }, left = corners.map { $0.x * e.x + $0.y * e.y }.min()! - 1.2 * gap
+                    let first = Int((up.min()! / Self.apart).rounded(.down)) - 1, last = Int((up.max()! / Self.apart).rounded(.up)) + 1
+                    // How the colour changes from one dot to the next in the row, and from one row to the next
+                    let along = direction % 2 == 0 ? 1 : 2, over = 3 - along
+                    set.sublayers = (first...last).map { b in
+                        let place = ((along * (color - over * b)) % 3 + 3) % 3           // of the first dot of this colour
+                        let offset = CGFloat(place) * Self.step + CGFloat(b) * Self.step / 2
+                        let start = ((left - offset) / gap).rounded(.down) * gap + offset
+                        let l = CALayer()
+                        l.contents = image
+                        l.contentsScale = 2
+                        l.bounds = CGRect(x: 0, y: 0, width: width, height: Self.rowHeight)
+                        l.anchorPoint = CGPoint(x: gap / 2 / width, y: 0.5)              // the first dot
+                        l.position = CGPoint(x: start * e.x + CGFloat(b) * Self.apart * n.x, y: start * e.y + CGFloat(b) * Self.apart * n.y)
+                        l.setAffineTransform(CGAffineTransform(rotationAngle: angle))
+                        l.setValue(b, forKey: "row")
+                        return l
                     }
-                    a.isAdditive = true
-                    a.duration = Self.lasting
-                    a.beginTime = now + Double(abs(d)) / Self.spread
-                    end = max(end, a.beginTime + Self.lasting)
-                    l.add(a, forKey: "wave")
+                    return set
                 }
             }
-            wavesEnd = end
-            shine(from, now)
+            if let s = style { dance(s) }
+        }
+
+        /// The endless loop: three turns, in each of them only the rows of its direction are shown
+        private func dance(_ s: AuraStyle) {
+            let on = s.dance > 0, turn = s.turn, loop = turn * 3, steps = 90
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            for g in grids {
+                for (direction, set) in (g.mask.sublayers ?? []).enumerated() {
+                    set.removeAnimation(forKey: "show")
+                    set.opacity = direction == 0 ? 1 : 0
+                    if on {
+                        let show = CAKeyframeAnimation(keyPath: "opacity")
+                        show.calculationMode = .discrete
+                        show.values = (0..<3).map { $0 == direction ? 1 : 0 }
+                        show.keyTimes = [0, NSNumber(value: 1.0 / 3), NSNumber(value: 2.0 / 3), 1]
+                        repeatForever(show, loop, on: set, "show")
+                    }
+                    let angle = Self.slant + CGFloat(direction) * .pi / 3
+                    let e = CGPoint(x: cos(angle), y: sin(angle)), n = CGPoint(x: -e.y, y: e.x)
+                    let rows = set.sublayers ?? [], middle = (gridSize.width / 2) * n.x + (gridSize.height / 2) * n.y
+                    for (k, l) in rows.enumerated() {
+                        l.removeAnimation(forKey: "dance")
+                        guard on, let b = l.value(forKey: "row") as? Int else { continue }
+                        // One row after another, like a hand passing over them; all are at rest when the turn ends
+                        let late = 0.24 * Double(k) / Double(max(rows.count, 1))
+                        let way: CGFloat = (b % 2 == 0 ? 1 : -1) * 3 * Self.step, out = (CGFloat(b) * Self.apart - middle) * 0.07
+                        let a = CAKeyframeAnimation(keyPath: "position")
+                        let at = { (t: Double) -> NSValue in
+                            let p = min(max((t - 0.02 - late) / 0.68, 0), 1), glide = CGFloat(p * p * p * (p * (6 * p - 15) + 10)), swell = CGFloat(pow(sin(.pi * p), 2))
+                            return NSValue(point: CGPoint(x: way * glide * e.x + out * swell * n.x, y: way * glide * e.y + out * swell * n.y))
+                        }
+                        // Moves in its own third of the loop. At its end the row has come to a place that looks the same
+                        a.values = (0...steps).map { at(Double($0) / Double(steps)) } + [at(1)]
+                        a.keyTimes = (0...steps).map { NSNumber(value: (Double(direction) + Double($0) / Double(steps)) / 3) } + [1]
+                        if direction > 0 { a.values?.insert(at(0), at: 0); a.keyTimes?.insert(0, at: 0) }
+                        a.isAdditive = true
+                        repeatForever(a, loop, on: l, "dance")
+                    }
+                }
+            }
             CATransaction.commit()
         }
 
-        /// Light on the crests: a line that shoots out along the cut, then two fronts that move apart
-        private func shine(_ from: CGPoint, _ now: CFTimeInterval) {
-            let side = 2 * hypot(bounds.width, bounds.height), seconds = Double(side / 2) / Self.spread, width = 0.05
-            let flip = Bool.random()
-            for g in grids {
-                let c = CAGradientLayer()
-                c.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-                c.position = from
-                c.setAffineTransform(CGAffineTransform(rotationAngle: rowAngle + (flip ? .pi : 0)))
-                c.startPoint = CGPoint(x: 0.5, y: 0); c.endPoint = CGPoint(x: 0.5, y: 1)
-                let clear = CGColor(red: 1, green: 1, blue: 1, alpha: 0), white = CGColor(red: 1, green: 1, blue: 1, alpha: 0.45)
-                c.colors = [clear, white, clear, clear, white, clear]
-                c.opacity = 0
-                let at = { (p: Double) -> [NSNumber] in
-                    [0.5 - p - width, 0.5 - p, min(0.5 - p + width, 0.5), max(0.5 + p - width, 0.5), 0.5 + p, 0.5 + p + width].map { NSNumber(value: $0) }
-                }
-                c.locations = at(0)
-                let move = CABasicAnimation(keyPath: "locations")
-                move.fromValue = at(0); move.toValue = at(0.5)
-                let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = [0, 1, 0.55, 0]; fade.keyTimes = [0, 0.07, 0.4, 1]
-                let grow = CABasicAnimation(keyPath: "bounds.size.width")
-                grow.fromValue = 0; grow.toValue = side
-                grow.duration = 1.1; grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                let all = CAAnimationGroup()
-                all.animations = [move, fade, grow]
-                all.duration = seconds
-                all.beginTime = now
-                c.add(all, forKey: "shine")
-                g.lit.sublayers?.filter { $0.name == "shine" }.forEach { $0.removeFromSuperlayer() }
-                c.name = "shine"
-                g.lit.addSublayer(c)
-            }
+        private func repeatForever(_ a: CAAnimation, _ seconds: Double, on l: CALayer, _ key: String) {
+            a.duration = seconds
+            a.beginTime = 0.001          // the same clock for all of them, whenever they were made
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            l.add(a, forKey: key)
         }
 
         // MARK: Pulse
@@ -355,10 +292,10 @@ struct AuraView: NSViewRepresentable {
             for g in grids { g.lit.opacity = Float(s.dots / 100); g.lit.isHidden = s.dots <= 0 }
             CATransaction.commit()
             CATransaction.begin(); CATransaction.setDisableActions(true)
-            for c in spots { c.isHidden = s.wave <= 0 }
+            for c in spots { c.isHidden = s.dance <= 0 }
             CATransaction.commit()
+            if old == nil || old!.turn != s.turn || (old!.dance > 0) != (s.dance > 0) { dance(s) }
             run(s.playing ? s.speed : 0)
-            if old?.playing != s.playing || (old?.wave ?? 0 > 0) != (s.wave > 0) { schedule(first: true) }
         }
 
         /// The haze stays dark enough for the text on it, the dots shine; a grey cover stays grey
