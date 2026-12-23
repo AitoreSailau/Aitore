@@ -36,23 +36,26 @@ final class LyricsPrefs: ObservableObject {
     @Published var wavesOn = d.object(forKey: "lyricsWavesOn") as? Bool ?? true { didSet { Self.d.set(wavesOn, forKey: "lyricsWavesOn") } }
     @Published var pulseOn = d.object(forKey: "lyricsPulseOn") as? Bool ?? true { didSet { Self.d.set(pulseOn, forKey: "lyricsPulseOn") } }
     @Published var mistWaves = d.object(forKey: "lyricsMistWaves") as? Double ?? 60 { didSet { Self.d.set(mistWaves, forKey: "lyricsMistWaves") } }
+    /// Move the lines to where the voice is heard, for songs whose times are off
+    @Published var toVoice = d.bool(forKey: "lyricsToVoice") { didSet { Self.d.set(toVoice, forKey: "lyricsToVoice") } }
     /// 0...100: a few wisps or dense mist
     @Published var mistAmount = d.object(forKey: "lyricsMistAmount") as? Double ?? 70 { didSet { Self.d.set(mistAmount, forKey: "lyricsMistAmount") } }
     /// The mist moves to the music; how strongly, altogether and to each part of it
     @Published var listens = d.object(forKey: "lyricsListens") as? Bool ?? true { didSet { Self.d.set(listens, forKey: "lyricsListens") } }
     @Published var hearAll = d.object(forKey: "lyricsHearAll") as? Double ?? 50 { didSet { Self.d.set(hearAll, forKey: "lyricsHearAll") } }
-    @Published var hearBass = d.object(forKey: "lyricsHearBass") as? Double ?? 50 { didSet { Self.d.set(hearBass, forKey: "lyricsHearBass") } }
-    @Published var hearHits = d.object(forKey: "lyricsHearHits") as? Double ?? 50 { didSet { Self.d.set(hearHits, forKey: "lyricsHearHits") } }
-    @Published var hearVoice = d.object(forKey: "lyricsHearVoice") as? Double ?? 50 { didSet { Self.d.set(hearVoice, forKey: "lyricsHearVoice") } }
-    @Published var hearHigh = d.object(forKey: "lyricsHearHigh") as? Double ?? 50 { didSet { Self.d.set(hearHigh, forKey: "lyricsHearHigh") } }
-    var listenStyle: AuraStyle.Listen? { listens ? .init(all: hearAll, bass: hearBass, hits: hearHits, voice: hearVoice, high: hearHigh) : nil }
+    @Published var hearBass = d.object(forKey: "lyricsHearBass") as? Double ?? 35 { didSet { Self.d.set(hearBass, forKey: "lyricsHearBass") } }
+    @Published var hearHits = d.object(forKey: "lyricsHearHits") as? Double ?? 20 { didSet { Self.d.set(hearHits, forKey: "lyricsHearHits") } }
+    @Published var hearVoice = d.object(forKey: "lyricsHearVoice") as? Double ?? 70 { didSet { Self.d.set(hearVoice, forKey: "lyricsHearVoice") } }
+    @Published var hearHigh = d.object(forKey: "lyricsHearHigh") as? Double ?? 40 { didSet { Self.d.set(hearHigh, forKey: "lyricsHearHigh") } }
+    var isListening: Bool { backdrop.needsMusic || (backdrop == .mist && listens) }
+    var listenStyle: AuraStyle.Listen? { listens ? .init(all: hearAll, voice: hearVoice, bass: hearBass, drums: hearHits, noise: hearHigh) : nil }
     /// No background at all: only the glowing text is on screen
     var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true; mistAmount = 70
-        listens = true; hearAll = 50; hearBass = 50; hearHits = 50; hearVoice = 50; hearHigh = 50 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true; mistAmount = 70; toVoice = false
+        listens = true; hearAll = 50; hearVoice = 70; hearBass = 35; hearHits = 20; hearHigh = 40 }
 }
 
 final class Lyrics: ObservableObject {
@@ -72,13 +75,15 @@ final class Lyrics: ObservableObject {
     private var cache: [String: ([Line], Bool)] = [:]
     private var task: URLSessionDataTask?
     private var ticker: Timer?
+    /// The exact entry of the song had no times, the search may find one that does
+    private var plainOnly = false
 
     func load(title: String, artist: String, album: String, duration: Double) {
         let k = "\(artist)\u{1}\(title)"
         guard k != key else { return }
         key = k
         task?.cancel()
-        current = -1
+        current = -1; plainOnly = false
         guard !title.isEmpty else { lines = []; state = .idle; return }
         if let c = cache[k] { lines = c.0; synced = c.1; state = c.0.isEmpty ? .notFound : .ready; return }
         lines = []; state = .loading
@@ -90,12 +95,12 @@ final class Lyrics: ObservableObject {
             URLQueryItem(name: "album_name", value: album),
             URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
         ]
-        fetch(q.url!, key: k) { [weak self] found in
+        fetch(q.url!, key: k, duration: duration) { [weak self] found in
             guard let self = self, !found, self.key == k else { return }
             // No exact match (other album or length): search by title and artist
             var s = URLComponents(string: "https://lrclib.net/api/search")!
             s.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
-            self.fetch(s.url!, key: k) { [weak self] found in
+            self.fetch(s.url!, key: k, duration: duration) { [weak self] found in
                 guard let self = self, !found, self.key == k else { return }
                 self.cache[k] = ([], false)
                 self.state = .notFound
@@ -107,7 +112,7 @@ final class Lyrics: ObservableObject {
     func lines(title: String, artist: String) -> [Line] { key == "\(artist)\u{1}\(title)" ? lines : [] }
 
     /// `done(true)` when lyrics were found and shown
-    private func fetch(_ url: URL, key k: String, done: @escaping (Bool) -> Void) {
+    private func fetch(_ url: URL, key k: String, duration: Double, done: @escaping (Bool) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 10)
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         req.setValue("Aitore/\(v)", forHTTPHeaderField: "User-Agent")
@@ -118,15 +123,13 @@ final class Lyrics: ObservableObject {
                 guard let self = self, self.key == k else { return }
                 if (error as? URLError)?.code == .cancelled { return }
                 if error != nil || (code != 200 && code != 404) { self.state = .failed; return }
-                // /get returns one object, /search a list: prefer an entry with synced lyrics
+                // /get returns one object, /search a list
                 let items = (json as? [[String: Any]]) ?? ((json as? [String: Any]).map { [$0] } ?? [])
-                let pick = items.first { ($0["syncedLyrics"] as? String)?.isEmpty == false }
-                    ?? items.first { ($0["plainLyrics"] as? String)?.isEmpty == false }
-                guard let item = pick else { done(false); return }
-                if let lrc = item["syncedLyrics"] as? String, !lrc.isEmpty {
-                    self.lines = Lyrics.parse(lrc); self.synced = true
+                if let lines = Lyrics.best(items, duration: duration) {
+                    self.lines = lines; self.synced = true
                 } else {
-                    let plain = item["plainLyrics"] as? String ?? ""
+                    if json is [String: Any], !self.plainOnly { self.plainOnly = true; done(false); return }
+                    guard let plain = items.lazy.compactMap({ $0["plainLyrics"] as? String }).first(where: { !$0.isEmpty }) else { done(false); return }
                     self.lines = plain.components(separatedBy: "\n").enumerated().map { Line(id: $0, time: -1, text: $1) }
                     self.synced = false
                 }
@@ -137,6 +140,27 @@ final class Lyrics: ObservableObject {
             }
         }
         task?.resume()
+    }
+
+    /// The timed lyrics that belong to this recording. The same song is there as a radio edit, an extended
+    /// mix, live: with the times of another version every line would be off. So only those as long as the
+    /// song count, and among them the times most of them agree on. nil: rather no times than wrong ones
+    static func best(_ items: [[String: Any]], duration: Double) -> [Line]? {
+        let all = items.compactMap { i -> (off: Double, lines: [Line])? in
+            guard let lrc = i["syncedLyrics"] as? String, !lrc.isEmpty else { return nil }
+            let lines = parse(lrc)
+            guard let last = lines.last else { return nil }
+            let length = (i["duration"] as? NSNumber)?.doubleValue ?? 0
+            // Lines after the end of the song give another version away, whatever length it claims
+            let over = duration > 0 ? max(last.time - duration - 1, 0) * 3 : 0
+            return ((duration > 0 && length > 0 ? abs(length - duration) : 0) + over, lines)
+        }
+        guard let closest = all.map({ $0.off }).min(), closest <= 6 else { return nil }
+        let near = all.filter { $0.off <= max(closest + 1, 2) }.map { $0.lines }
+        func start(_ l: [Line]) -> Double { l.first { !$0.text.isEmpty }?.time ?? 0 }
+        func votes(_ l: [Line]) -> Int { near.filter { abs(start($0) - start(l)) < 0.7 && abs($0.last!.time - l.last!.time) < 2.5 }.count }
+        let most = near.map(votes).max() ?? 0
+        return near.first { votes($0) == most }
     }
 
     /// "[01:23.45] text" lines; a line may carry several time tags
@@ -175,11 +199,10 @@ final class Lyrics: ObservableObject {
         let tick = { [weak self, weak spotify] in
             guard let self = self, let sp = spotify else { return }
             let pos = sp.currentPosition + 0.25 + Double(LyricsPrefs.shared.offsetMs) / 1000        // show the line a moment before it is sung
+            let moved = LyricsPrefs.shared.toVoice ? SongMap.shared.shift : 0
             var idx = -1
-            for (i, l) in self.lines.enumerated() { if l.time <= pos { idx = i } else { break } }
+            for (i, l) in self.lines.enumerated() { if l.time + moved <= pos { idx = i } else { break } }
             if idx != self.current { self.current = idx }
-            // A line without words is an interlude
-            AuraView.AuraNSView.singing = idx >= 0 && self.lines[idx].text.contains { $0.isLetter }
         }
         tick()
         if spotify.playing {
@@ -225,11 +248,11 @@ struct LyricsView: View {
                 .opacity(background)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
             // Instead of the accent, unless the theme has its own background
-            if prefs.backdrop == .mist, ownColors {
+            if prefs.backdrop.isDrawn, ownColors {
                 Color.black.opacity(0.28)
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
-                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, waves: prefs.wavesOn ? prefs.mistWaves : 0, pulse: prefs.pulseOn ? prefs.mistPulse : 0, amount: prefs.mistAmount, listen: prefs.listenStyle, playing: spotify.playing && background > 0))
+                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, waves: prefs.wavesOn ? prefs.mistWaves : 0, pulse: prefs.pulseOn ? prefs.mistPulse : 0, amount: prefs.mistAmount, listen: prefs.listenStyle, playing: spotify.playing && background > 0, kind: prefs.backdrop))
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
                     .allowsHitTesting(false)
@@ -325,7 +348,7 @@ struct LyricsView: View {
         let textColor = color(theme?.textColor)
         let rainbow = prefs.rainbow && textColor == nil && spotify.palette.count >= 4
         // The mist has the colours of the cover too: lines on it are paler, with a dark edge
-        let mist = prefs.backdrop == .mist && !prefs.textOnly && theme?.backgroundColor.isEmpty ?? true
+        let mist = prefs.backdrop.isDrawn && !prefs.textOnly && theme?.backgroundColor.isEmpty ?? true
         let pale = { (c: NSColor, t: CGFloat) in mist ? Palette.mix(c, white, t) : c }
         let clear = 0.3 * (1 - prefs.opacity) + (rainbow ? 0.15 : 0) + (mist ? 0.15 : 0)       // brighter without a background
         return LinesView(lines: lyrics.lines, current: lyrics.current, style: LineStyle(
@@ -335,7 +358,7 @@ struct LyricsView: View {
             past: 0.3 + clear, next: 0.5 + clear,
             glow: prefs.glow, glowColor: rainbow ? nil : color(theme?.glowColor) ?? spotify.palette.first,
             edge: max(1 - prefs.opacity, mist ? 0.75 : 0))) { line in
-                if lyrics.synced { spotify.seek(line.time) }
+                if lyrics.synced { spotify.seek(max(line.time + (prefs.toVoice ? SongMap.shared.shift : 0), 0)) }
             }
     }
 }
@@ -362,8 +385,13 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         LyricsPrefs.shared.$opacity.receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async { self?.panel?.hasShadow = !LyricsPrefs.shared.textOnly }
         }.store(in: &bag)
+        SongMap.shared.position = { [weak spotify] in spotify?.currentPosition ?? 0 }
         lyrics.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            DispatchQueue.main.async { self?.follow() }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.follow()
+                SongMap.shared.lyrics(self.lyrics.state == .ready ? self.lyrics.lines : [], synced: self.lyrics.synced, duration: self.spotify.duration)
+            }
         }.store(in: &bag)
     }
 
@@ -429,6 +457,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
 
     private func sync() {
         guard isOpen else { return }
+        SongMap.shared.song(title: spotify.title, artist: spotify.artist, duration: spotify.duration)
         lyrics.load(title: spotify.title, artist: spotify.artist, album: spotify.album, duration: spotify.duration)
         follow()
     }

@@ -765,9 +765,9 @@ final class SettingsWindow {
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
         let backdrop = NSPopUpButton()
-        backdrop.addItems(withTitles: LyricsBackdrop.allCases.map { $0.title })
-        backdrop.selectItem(at: lp.backdrop.rawValue)
-        bind(backdrop) { [unowned backdrop] in lp.backdrop = LyricsBackdrop(rawValue: backdrop.indexOfSelectedItem) ?? .mist }
+        backdrop.addItems(withTitles: LyricsBackdrop.menu.map { $0.title })
+        backdrop.selectItem(at: LyricsBackdrop.menu.firstIndex(of: lp.backdrop) ?? 0)
+        bind(backdrop) { [unowned backdrop] in lp.backdrop = LyricsBackdrop.menu[max(backdrop.indexOfSelectedItem, 0)] }
         let openLyrics = NSButton(title: tr("Показать / скрыть окно"), target: nil, action: nil)
         bind(openLyrics) { island?.model.lyricsWindow.toggle() }
         let resetLyrics = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
@@ -793,7 +793,7 @@ final class SettingsWindow {
                 checkbox(tr("Пульсация точек"), lp.pulseOn) { lp.pulseOn = $0 },
                 labelRow(tr("Сила пульсации"), slider(5, 100, Int(lp.mistPulse), unit: " %") { lp.mistPulse = Double($0) }),
                 labelRow(tr("Смена цвета"), slider(0, 100, Int(lp.mistPace), unit: " %") { lp.mistPace = Double($0) }),
-                note(tr("Всё это — для «Тумана». Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
+                note(tr("Всё это — для фонов из точек. Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
                 labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow(tr("Выравнивание"), align),
@@ -803,19 +803,20 @@ final class SettingsWindow {
             ]),
             separator(),
             vstack([
-                header(tr("Туман под музыку")),
+                header(tr("Фон под музыку")),
                 checkbox(tr("Туман слушает музыку"), lp.listens) { lp.listens = $0 },
                 labelRow(tr("Общая сила"), slider(0, 100, Int(lp.hearAll), unit: " %") { lp.hearAll = Double($0) }),
-                labelRow(tr("Басы"), slider(0, 100, Int(lp.hearBass), unit: " %") { lp.hearBass = Double($0) }),
-                labelRow(tr("Удары"), slider(0, 100, Int(lp.hearHits), unit: " %") { lp.hearHits = Double($0) }),
                 labelRow(tr("Голос и мелодия"), slider(0, 100, Int(lp.hearVoice), unit: " %") { lp.hearVoice = Double($0) }),
-                labelRow(tr("Высокие"), slider(0, 100, Int(lp.hearHigh), unit: " %") { lp.hearHigh = Double($0) }),
-                note(tr("Басы раздувают туман и пускают круги, удары зажигают точки, голос светит\nза строкой, высокие искрят. Нужен доступ «Запись звука системы».")),
+                labelRow(tr("Басы"), slider(0, 100, Int(lp.hearBass), unit: " %") { lp.hearBass = Double($0) }),
+                labelRow(tr("Барабаны"), slider(0, 100, Int(lp.hearHits), unit: " %") { lp.hearHits = Double($0) }),
+                labelRow(tr("Шум"), slider(0, 100, Int(lp.hearHigh), unit: " %") { lp.hearHigh = Double($0) }),
+                note(tr("Главное — голос, без него мелодия: светлая лента идёт вверх и вниз за нотами.\nНа шуме частицы опускаются сверху. Нужен доступ «Запись звука системы».")),
             ]),
             separator(),
             vstack([
                 header(tr("Караоке")),
                 labelRow(tr("Сдвиг строк"), slider(-3000, 3000, lp.offsetMs, unit: tr(" мс")) { lp.offsetMs = $0; applyLyrics() }),
+                checkbox(tr("Подстраивать строки под голос (пробно)"), lp.toVoice) { lp.toVoice = $0 },
                 note(tr("Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней.")),
             ]),
             resetLyrics,

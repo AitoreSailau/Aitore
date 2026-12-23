@@ -59,7 +59,7 @@ Open them with **TT**.
 - **Click a line** to jump to it in the song.
 - **Drag an edge or a corner** to resize the window, **drag the text** to move it.
 - **Pinch on the trackpad** to change the text size.
-- **Background:** mist with dots in the colors of the cover, flowing colors or one color. The speed of the mist, the brightness of the dots and the color change can be set.
+- **Background:** mist, mountains, a ring, a waterfall or a mirrored wave made of dots, flowing colors or one color. They follow the voice, without it the melody, and swell before the chorus. Amount, speed and strength of everything can be set.
 - **Background opacity:** at 0% only the glowing text is left.
 - **Line offset** helps when the lyrics run early or late.
 
@@ -147,7 +147,8 @@ Copy the key and click **Paste** in the Voice section. It is kept in the macOS k
 
 - **Key presses** are not recorded or sent anywhere.
 - **LRCLIB** gets the title, artist, album and length of a song to find its lyrics.
-- **Apple's catalogue** gets the artist and title when a player gives no cover.
+- **Apple's catalogue** gets the artist, to learn the genre while the background of the lyrics listens, and also the title when a player gives no cover.
+- **The sound of the player** never leaves the Mac and is not recorded. For the last 300 songs one loudness value per second is kept in `~/Library/Application Support/Aitore/songs.json`, so that the background knows what comes next.
 - **Spotify** gets the searches from voice commands.
 - **The AI provider** (only if you added a key) gets the phrase, recent commands, the current song and theme descriptions.
 - **Speech** is recognized by macOS: on the Mac itself where supported, otherwise by Apple's servers.

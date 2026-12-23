@@ -181,7 +181,9 @@ final class Spectrum {
     private var mags: [Float]
     private var ringPos = 0
     private var levels = [Float](repeating: 0, count: Spectrum.bands)
-    private var lastFFT: CFTimeInterval = 0, lastBars: CFTimeInterval = 0
+    private var lastFFT: CFTimeInterval = 0
+    /// The background of the lyrics listens too, with an analysis of its own
+    private var forBeat = false
     /// Copied from the setting on the main thread; read on `queue`
     var smoothness = eqSmoothness
 
@@ -312,6 +314,7 @@ final class Spectrum {
     }
 
     private func process(_ input: UnsafePointer<AudioBufferList>) {
+        forBeat = BeatFinder.shared.wanted
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         guard let first = list.first, let data0 = first.mData else { return }
         if list.count == 1 {
@@ -334,19 +337,16 @@ final class Spectrum {
             }
         }
         let now = CACurrentMediaTime()
-        // 50 times a second for the background of the lyrics, which moves to the beat; the bars need less
-        let forBeat = BeatFinder.shared.wanted
-        guard now - lastFFT >= (forBeat ? 1.0 / 55 : 1.0 / 24) else { return }
+        if forBeat { BeatFinder.shared.analyse(rate: sampleRate, now: now) }
+        guard now - lastFFT >= 1.0 / 24 else { return }
         lastFFT = now
         transform()
-        if forBeat { mags.withUnsafeBufferPointer { BeatFinder.shared.feed($0, binHz: sampleRate / Float(n), now: now) } }
-        guard now - lastBars >= 1.0 / 25 else { return }
-        lastBars = now
         bars()
     }
 
     @inline(__always) private func push(_ s: Float) {
         ring[ringPos] = s
+        if forBeat { BeatFinder.shared.push(s) }
         ringPos = (ringPos + 1) & (n - 1)
     }
 

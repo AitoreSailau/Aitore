@@ -1,19 +1,41 @@
 import Foundation
+import Accelerate
 
 // MARK: - What happens in the music
 //
-// Turns the spectrum of the player's sound into a few plain values the background of the lyrics moves
-// to: bass, hits, voice and melody, high notes and sudden changes. Every value is measured against how
-// the song itself has sounded in the last seconds, so quiet and loud songs move it alike. Nothing is
-// recorded or kept; which instrument plays is a guess from the range of its notes.
+// Listens to the player's sound for the background of the lyrics. In order of weight: the voice, the
+// melody of whatever instrument leads, the bass, the drums. The lead is found by its pitch: a note is
+// strong where many of its overtones sound together, and it is followed from one moment to the next as an
+// ear would. Everything is measured against how the song itself has sounded in the last seconds and rises
+// and falls softly. Nothing is recorded; which instrument plays is a guess.
 
-struct Beat: Equatable {
-    /// 0...1, rise at once and fall softly
-    var bass: Float = 0, hit: Float = 0, mid: Float = 0, high: Float = 0
-    /// How loud the song is right now compared to its loudest moments, 0...1
+struct Beat {
+    static let bands = 64
+    /// Strength of the leading voice or melody and its height, 0 low...1 high
+    var lead: Float = 0, note: Float = 0.5
+    /// 0...1, how clearly there is a melody at all
+    var clear: Float = 0
+    var bass: Float = 0, drums: Float = 0, noise: Float = 0
+    /// Loudness now against the loudest of late
     var energy: Float = 0
-    /// Count up with every kick of the bass and with every sudden change, so that a slow reader misses none
-    var kicks = 0, drops = 0
+    /// Low to high, 0...1
+    var spectrum = [Float](repeating: 0, count: Beat.bands)
+}
+
+/// Where a kind of music has its lead, and how much its bass matters
+struct Taste: Equatable {
+    var low: Float = 48, high: Float = 86        // MIDI notes the lead is looked for in
+    var bass: Float = 0.6
+
+    init(genre: String = "") {
+        let g = genre.lowercased()
+        func any(_ w: String...) -> Bool { w.contains { g.contains($0) } }
+        if any("metal", "rock", "punk", "alternative", "grunge", "indie") { low = 50; high = 84; bass = 0.35 }     // guitar
+        else if any("hip-hop", "hip hop", "rap", "trap") { low = 48; high = 80; bass = 0.9 }
+        else if any("electro", "dance", "house", "techno", "edm", "drum") { low = 55; high = 90; bass = 0.8 }
+        else if any("ambient", "new age", "classical", "soundtrack", "instrumental", "piano") { low = 45; high = 91; bass = 0.35 }
+        else if any("jazz", "blues", "soul", "funk", "r&b") { low = 48; high = 86; bass = 0.6 }
+    }
 }
 
 final class BeatFinder {
@@ -21,10 +43,15 @@ final class BeatFinder {
     static let shared = BeatFinder()
     private let lock = NSLock()
     private var beat = Beat(), stamp = 0.0
+    private var nextTaste = Taste()
 
     /// Whether anybody wants to know; the analyser runs for the background even with the equalizer off
     var wanted = false { didSet { if wanted != oldValue { onWant?() } } }
     var onWant: (() -> Void)?
+    var taste: Taste {
+        get { lock.lock(); defer { lock.unlock() }; return nextTaste }
+        set { lock.lock(); nextTaste = newValue; lock.unlock() }
+    }
 
     /// nil when there has been no sound for a while
     func current(_ now: Double) -> Beat? {
@@ -32,89 +59,115 @@ final class BeatFinder {
         return now - stamp < 0.5 ? beat : nil
     }
 
-    // Everything below is touched only by the thread that calls `feed`
-    private var before: [Float] = []
-    /// Loudest value of late, forgotten slowly: the measure for each range
-    private var top = [Float](repeating: 0, count: 5)
-    private var fluxMean = [Float](repeating: 0, count: 2), fluxDev = [Float](repeating: 0, count: 2)
-    private var lastKick = -9.0, lastHit = -9.0, lastDrop = -9.0, last = 0.0, silence = true
-    /// Shape of the sound over a moment and over some seconds, for sudden changes
-    private var shortShape = [Float](repeating: 0, count: 6), longShape = [Float](repeating: 0, count: 6)
-    private var began = 0.0
+    // Everything below is touched only by the thread that pushes the sound
+    private let n = 4096, fft = vDSP_create_fftsetup(12, FFTRadix(kFFTRadix2))!
+    private var ring = [Float](repeating: 0, count: 4096), at = 0
+    private var window = [Float](repeating: 0, count: 4096), frame = [Float](repeating: 0, count: 4096)
+    private var re = [Float](repeating: 0, count: 2048), im = [Float](repeating: 0, count: 2048), mags = [Float](repeating: 0, count: 2048)
+    private var last = 0.0
+    private var top: [Float] = [0, 0, 0, 0], bandTop: Float = 0
+    private var before = [Float](repeating: 0, count: 64), fluxMean: Float = 0
+    private var pitch: Float = -1, slowNoise: Float = 0
+    /// Three steps to a semitone, MIDI 40...96
+    private let steps = 169
+    private var salience = [Float](repeating: 0, count: 169), work = Beat()
 
-    /// `mags`: amplitudes of the bins, each `binHz` wide; about 50 times a second
-    func feed(_ mags: UnsafeBufferPointer<Float>, binHz: Float, now: Double) {
-        let dt = Float(min(max(now - last, 0.005), 0.1))
-        if now - last > 1 { before = []; began = now; silence = true }
+    init() { vDSP_hann_window(&window, 4096, Int32(vDSP_HANN_NORM)) }
+    deinit { vDSP_destroy_fftsetup(fft) }
+
+    @inline(__always) func push(_ s: Float) { ring[at] = s; at = (at + 1) & 4095 }
+
+    /// About 30 times a second
+    func analyse(rate: Float, now: Double) {
+        guard now - last >= 1.0 / 32 else { return }
+        let dt = Float(min(now - last, 0.1))
         last = now
-
-        func band(_ lo: Float, _ hi: Float) -> (Float, ClosedRange<Int>) {
-            let a = max(1, Int((lo / binHz).rounded())), b = min(mags.count - 1, max(a, Int(hi / binHz)))
-            var sum: Float = 0
-            for i in a...b { sum += mags[i] * mags[i] }
-            return (sqrtf(sum), a...b)
+        for i in 0..<n { frame[i] = ring[(at + i) & 4095] * window[i] }
+        re.withUnsafeMutableBufferPointer { r in im.withUnsafeMutableBufferPointer { i in
+            var split = DSPSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
+            frame.withUnsafeBufferPointer { f in f.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: 2048) { vDSP_ctoz($0, 2, &split, 1, 2048) } }
+            vDSP_fft_zrip(fft, &split, 1, 12, FFTDirection(FFT_FORWARD))
+            vDSP_zvabs(&split, 1, &mags, 1, 2048)
+        } }
+        let hz = rate / Float(n), taste = self.taste
+        func bin(_ f: Float) -> Int { min(max(Int(f / hz), 1), 2047) }
+        func loud(_ a: Float, _ b: Float) -> Float { var s: Float = 0; for i in bin(a)...bin(b) { s += mags[i] * mags[i] }; return sqrtf(s) }
+        let all = loud(40, 14000)
+        func ease(_ old: Float, _ new: Float, _ up: Float, _ down: Float) -> Float { old + (new - old) * (1 - expf(-dt / (new > old ? up : down))) }
+        guard all > 1e-2 else {
+            work.lead = ease(work.lead, 0, 0.1, 0.4); work.bass = ease(work.bass, 0, 0.1, 0.4); work.drums = ease(work.drums, 0, 0.1, 0.3)
+            work.noise = ease(work.noise, 0, 0.1, 0.6); work.energy = ease(work.energy, 0, 0.1, 0.8); work.clear = ease(work.clear, 0, 0.1, 0.4)
+            for b in work.spectrum.indices { work.spectrum[b] = ease(work.spectrum[b], 0, 0.1, 0.35) }
+            publish(now); return
         }
-        let (bass, bassBins) = band(40, 150), (low, _) = band(150, 350), (mid, _) = band(350, 3400), (upper, _) = band(3400, 6500), (high, highBins) = band(6500, 15000)
-        let all = sqrtf(bass * bass + low * low + mid * mid + upper * upper + high * high)
-        guard all > 1e-3 else { decay(dt, now); return }
+        /// Against the loudest of the last seconds
+        func share(_ k: Int, _ v: Float) -> Float { top[k] = max(v, top[k] * expf(-dt / 12)); return top[k] > 0 ? v / top[k] : 0 }
 
-        // How much louder each bin has become, on a scale like the ear's
-        if before.count != mags.count { before = mags.map { log1pf($0) } }
-        var lowFlux: Float = 0, wideFlux: Float = 0
-        for i in 1..<mags.count {
-            let v = log1pf(mags[i]), d = v - before[i]
-            before[i] = v
-            guard d > 0 else { continue }
-            if bassBins.contains(i) { lowFlux += d } else if i <= highBins.upperBound { wideFlux += d }
+        // Spectrum in even steps for the ear, 55 Hz...9 kHz, tilted: music has much less energy up high
+        var bands = [Float](repeating: 0, count: Beat.bands), flux: Float = 0
+        for b in 0..<Beat.bands {
+            let f0 = 55 * powf(9000 / 55, Float(b) / 64), f1 = 55 * powf(9000 / 55, Float(b + 1) / 64), i0 = bin(f0), i1 = max(i0, bin(f1))
+            var s: Float = 0
+            for i in i0...i1 { s = max(s, mags[i]) }
+            let v = 20 * log10f(s / Float(n) + 1e-7) + 3.2 * log2f(f0 / 200)
+            bands[b] = v
+            if b > 8 { flux += max(v - before[b] - 1.5, 0) }
+            before[b] = v
         }
-        lowFlux /= Float(bassBins.count); wideFlux /= Float(highBins.upperBound)
+        bandTop = max(bands.max()!, bandTop - dt * 2.2)
+        for b in 0..<Beat.bands { work.spectrum[b] = ease(work.spectrum[b], powf(min(max((bands[b] - bandTop + 34) / 34, 0), 1), 1.5), 0.05, 0.22) }
 
-        /// Against the loudest of the last seconds; squeezed so that only the upper part counts
-        func share(_ k: Int, _ v: Float) -> Float {
-            top[k] = max(v, top[k] * expf(-dt / 9))
-            return top[k] > 0 ? v / top[k] : 0
+        // The lead: overtones of each possible note added up. Root and compression keep one loud tone from
+        // drowning the rest, and what sounds in a neighbour of every overtone too is noise and doesn't count
+        var best: Float = 0, sum: Float = 0
+        for k in 0..<steps {
+            let midi = 40 + Float(k) / 3, f = 440 * powf(2, (midi - 69) / 12)
+            guard midi >= taste.low - 1, midi <= taste.high + 1 else { salience[k] = 0; continue }
+            var s: Float = 0, w: Float = 1
+            for h in 1...7 {
+                let x = f * Float(h) / hz, i = Int(x)
+                guard i + 2 < 2048, i > 1 else { break }
+                let peak = max(mags[i], mags[i + 1]), around = (mags[max(i - 3, 0)] + mags[min(i + 4, 2047)]) / 2
+                s += w * sqrtf(max(peak - around, 0)); w *= 0.80
+            }
+            // A melody lies above its accompaniment more often than below it
+            s *= 0.8 + 0.4 * (midi - taste.low) / max(taste.high - taste.low, 1)
+            salience[k] = s; sum += s; best = max(best, s)
         }
-        func ease(_ old: Float, _ new: Float, _ fall: Float) -> Float { new > old ? old + (new - old) * min(dt / 0.02, 1) : old + (new - old) * min(dt / fall, 1) }
-        func rise(_ k: Int, _ flux: Float, _ sharp: Float) -> Float {
-            let over = (flux - fluxMean[k]) / max(fluxDev[k], fluxMean[k] * 0.25 + 1e-4)
-            let a = min(dt / 0.7, 1)
-            fluxDev[k] += (abs(flux - fluxMean[k]) - fluxDev[k]) * a
-            fluxMean[k] += (flux - fluxMean[k]) * a
-            return over / sharp
+        let mean = sum / max((taste.high - taste.low) * 3, 1)
+        var choice = -1, score: Float = 0
+        for k in 0..<steps where salience[k] > best * 0.45 {
+            // Stay close to the last note unless another one is clearly stronger
+            let far = pitch < 0 ? 0 : min(abs(40 + Float(k) / 3 - pitch), 24)
+            let v = salience[k] * (1 - 0.018 * far)
+            if v > score { score = v; choice = k }
         }
-        let b = share(0, bass), m = share(1, mid), h = share(2, high), e = share(3, all)
-        let kick = rise(0, lowFlux, 2.4), hit = rise(1, wideFlux, 2.6)
+        let sure = best > 0 ? min(max((best / max(mean, 1e-6) - 1.8) / 2.6, 0), 1) : 0
+        if choice >= 0, sure > 0.12 {
+            let m = 40 + Float(choice) / 3
+            pitch = pitch < 0 ? m : pitch + (m - pitch) * (1 - expf(-dt / 0.045))
+            work.note = ease(work.note, min(max((pitch - taste.low) / (taste.high - taste.low), 0), 1), 0.06, 0.06)
+        }
+        work.clear = ease(work.clear, sure, 0.08, 0.35)
+        work.lead = ease(work.lead, min(powf(share(0, best), 1.25) * (0.35 + 0.65 * sure), 1), 0.07, 0.30)
 
-        // The change: the sound of this moment against that of the last seconds, in decibels per range
-        let shape = [bass, low, mid, upper, high, all].map { 20 * log10f($0 + 1e-3) }
-        for i in shape.indices {
-            if silence { shortShape[i] = shape[i]; longShape[i] = shape[i] }
-            shortShape[i] += (shape[i] - shortShape[i]) * min(dt / 0.22, 1)
-            longShape[i] += (shape[i] - longShape[i]) * min(dt / 3.0, 1)
-        }
-        silence = false
-        let louder = shortShape[5] - longShape[5]
-        let other = zip(shortShape, longShape).prefix(5).map { abs($0 - $1) }.reduce(0, +) / 5
-        let change = now - began > 3 && now - lastDrop > 3.5 && (louder > 5.5 || (other > 8 && louder > 1.5))
+        work.bass = ease(work.bass, powf(share(1, loud(40, 160)), 1.4) * taste.bass, 0.07, 0.38)
+        work.energy = ease(work.energy, share(2, all), 0.5, 1.1)
 
-        lock.lock()
-        beat.bass = ease(beat.bass, min(powf(b, 1.4) * 1.1, 1), 0.20)
-        beat.mid = ease(beat.mid, min(powf(m, 1.3) * 1.15, 1), 0.16)
-        beat.high = ease(beat.high, min(powf(h, 1.5) * 1.15, 1), 0.10)
-        beat.energy += (e - beat.energy) * min(dt / 0.35, 1)
-        beat.hit *= expf(-dt / 0.13)
-        if hit > 1, now - lastHit > 0.09 { beat.hit = max(beat.hit, min(0.45 + 0.3 * (hit - 1), 1)); lastHit = now }
-        if kick > 1, b > 0.35, now - lastKick > 0.16 { beat.kicks += 1; lastKick = now }
-        if change { beat.drops += 1; lastDrop = now; for i in shape.indices { longShape[i] = shortShape[i] } }
-        stamp = now
-        lock.unlock()
+        // Drums: many ranges get louder at once
+        fluxMean += (flux - fluxMean) * min(dt / 1.2, 1)
+        let hit = min(max(flux / max(fluxMean * 3.2, 20) - 0.6, 0), 1)
+        work.drums = ease(work.drums, hit, 0.015, 0.20)
+
+        // Noise: between 1.5 and 10 kHz all bins equally strong, nothing stands out
+        var logs: Float = 0, plain: Float = 0
+        let a = bin(1500), b = bin(10000)
+        for i in stride(from: a, to: b, by: 2) { let p = mags[i] * mags[i] + 1e-9; logs += logf(p); plain += p }
+        let count = Float((b - a + 1) / 2), flat = expf(logs / count) / (plain / count)
+        slowNoise = ease(slowNoise, min(max((flat - 0.16) / 0.34, 0), 1) * min(share(3, loud(1500, 10000)) * 1.4, 1), 0.25, 0.8)
+        work.noise = slowNoise
+        publish(now)
     }
 
-    private func decay(_ dt: Float, _ now: Double) {
-        lock.lock()
-        let k = expf(-dt / 0.25)
-        beat.bass *= k; beat.hit *= k; beat.mid *= k; beat.high *= k; beat.energy *= k
-        stamp = now
-        lock.unlock()
-    }
+    private func publish(_ now: Double) { lock.lock(); beat = work; stamp = now; lock.unlock() }
 }
