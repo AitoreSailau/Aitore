@@ -53,6 +53,8 @@ final class LinesNSView: NSView {
     private var style: LineStyle?
     private var items: [Item] = []
     private let content = CALayer()
+    /// Without a background the lines fade out at the top and bottom instead of being cut by the window
+    private let fade = CAGradientLayer()
     private var offset: CGFloat = 0          // how far the lines are scrolled up
     private var height: CGFloat = 0
     private var builtWidth: CGFloat = 0
@@ -65,6 +67,7 @@ final class LinesNSView: NSView {
         layer?.masksToBounds = true
         content.anchorPoint = .zero
         layer?.addSublayer(content)
+        fade.colors = [0, 1, 1, 0].map { CGColor(gray: 0, alpha: $0) }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -75,12 +78,26 @@ final class LinesNSView: NSView {
         let sameSong = l == lines
         let restyle = s != style, moved = c != current
         lines = l; current = c; style = s
+        updateFade()
         if relayout { build(keepOffset: sameSong) }
         else if restyle || moved { apply(animated: true, scroll: moved) }
     }
 
+    private func updateFade() {
+        let on = (style?.edge ?? 0) > 0.97 && bounds.height > 0
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        if on {
+            let part = min(28 / bounds.height, 0.3)
+            fade.frame = bounds
+            fade.locations = [0, NSNumber(value: Double(part)), NSNumber(value: Double(1 - part)), 1]
+        }
+        if (layer?.mask != nil) != on { layer?.mask = on ? fade : nil }
+        CATransaction.commit()
+    }
+
     override func layout() {
         super.layout()
+        updateFade()
         if abs(bounds.width - builtWidth) >= 1 { build(keepOffset: true) } else { apply(animated: false, scroll: true) }
     }
 

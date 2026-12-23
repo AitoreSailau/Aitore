@@ -15,7 +15,8 @@ final class ResizeFrameView: NSView {
     var onResize: ((_ active: Bool) -> Void)?
     var color: CGColor = NSColor.white.cgColor { didSet { recolor() } }
     var radius: CGFloat = 10 { didSet { if radius != oldValue { needsLayout = true } } }
-    private let catcher = CAShapeLayer()     // all but invisible: a fully transparent edge would let clicks through
+    private let catcher = CAShapeLayer()     // all but invisible: a fully transparent edge would let clicks through.
+                                             // Only there under the mouse, it shows as a grey rim on white
     private let frameLine = CAShapeLayer()
     private let grip = CAShapeLayer()
     private var dragging = false
@@ -29,7 +30,7 @@ final class ResizeFrameView: NSView {
         frameLine.fillColor = nil; frameLine.lineWidth = 1.5
         grip.fillColor = nil; grip.lineWidth = 2; grip.lineCap = .round
         for l in [catcher, frameLine, grip] { layer?.addSublayer(l) }
-        frameLine.opacity = 0; grip.opacity = 0
+        for l in [catcher, frameLine, grip] { l.opacity = 0 }
         layer?.masksToBounds = true
         recolor()
     }
@@ -121,8 +122,7 @@ final class ResizeFrameView: NSView {
     }
 
     private func show(_ on: Bool) {
-        frameLine.opacity = on ? 1 : 0        // layers animate this by themselves
-        grip.opacity = on ? 1 : 0
+        for l in [catcher, frameLine, grip] { l.opacity = on ? 1 : 0 }        // layers animate this by themselves
     }
 
     private static func cursor(_ e: Edges) -> NSCursor {
