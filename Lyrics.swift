@@ -79,6 +79,9 @@ final class Lyrics: ObservableObject {
         }
     }
 
+    /// The lines, if they are of this song: they are loaded only while the window is open
+    func lines(title: String, artist: String) -> [Line] { key == "\(artist)\u{1}\(title)" ? lines : [] }
+
     /// `done(true)` when lyrics were found and shown
     private func fetch(_ url: URL, key k: String, done: @escaping (Bool) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 10)

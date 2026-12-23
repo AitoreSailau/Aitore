@@ -70,6 +70,8 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     var letterHat = ""
     var letterHatAmount = 35.0  // 0...100
     static let santa = "santa"
+    /// The hat and the snow also dress the island: the cover and the progress bar
+    var onIsland = true
     /// The built-in theme follows the language of the app until it is renamed
     var displayName: String { id == Self.newYearID && name == "Новый год" ? tr("Новый год") : name }
     var dressesLetters: Bool { (textSnow != .none && textSnowAmount > 0) || (!letterHat.isEmpty && letterHatAmount > 0) }
@@ -99,7 +101,7 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
         get(.speed, \.speed); get(.size, \.size); get(.decorations, \.decorations)
         get(.textColor, \.textColor); get(.glowColor, \.glowColor); get(.backgroundColor, \.backgroundColor); get(.face, \.face)
         get(.textSnow, \.textSnow); get(.textSnowAmount, \.textSnowAmount); get(.groundSnow, \.groundSnow)
-        get(.letterHat, \.letterHat); get(.letterHatAmount, \.letterHatAmount)
+        get(.letterHat, \.letterHat); get(.letterHatAmount, \.letterHatAmount); get(.onIsland, \.onIsland)
         // The first New Year theme had only flakes, and many of them
         if id == Self.newYearID, !c.contains(.textSnow), amount == 70 { amount = Self.newYear.amount }
     }
@@ -645,6 +647,7 @@ struct ThemeDetails: View {
                     Slider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help(tr("Сколько букв"))
                 }
             }
+            Toggle(tr("Шапка и снег в островке"), isOn: $theme.onIsland)
             row(tr("По углам")) {
                 Text(theme.decorations.isEmpty ? tr("ничего") : theme.decorations.map { $0.emoji }.joined(separator: " "))
                 if !theme.decorations.isEmpty { Button(tr("Убрать")) { theme.decorations = [] } }

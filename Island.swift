@@ -1,5 +1,6 @@
 import Cocoa
 import SwiftUI
+import Combine
 import CoreAudio
 import Accelerate
 
@@ -402,6 +403,9 @@ final class IslandModel: ObservableObject {
     lazy var voice = VoiceAssistant(spotify: spotify)
     lazy var lockScreen = LockScreen(spotify: spotify)
     @Published var expanded = false
+    /// What the theme of the song puts on the cover and the progress bar
+    @Published private(set) var dress = IslandDress(nil)
+    private var bag: [AnyCancellable] = []
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
     private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
     let hub = LevelsHub()
@@ -417,12 +421,24 @@ final class IslandModel: ObservableObject {
     var active = false { didSet { update() } }
 
     init() {
+        // The theme follows the song, its lyrics and the user's changes in the settings
+        Publishers.Merge3(spotify.objectWillChange.map { _ in }, lyricsWindow.lyrics.$lines.map { _ in }, ThemeStore.shared.$themes.map { _ in })
+            .receive(on: DispatchQueue.main)          // these fire before the value changes
+            .sink { [weak self] in self?.updateDress() }
+            .store(in: &bag)
         spectrum.onLevels = { [weak self] l in self?.receive(l) }
         // Players open their audio output a moment after they start playing
         spectrum.onFail = { [weak self] in
             self?.retryTimer?.invalidate()
             self?.retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.update() }
         }
+    }
+
+    private func updateDress() {
+        let s = spotify
+        let d = IslandDress(ThemeStore.shared.theme(title: s.title, artist: s.artist, album: s.album,
+                                                    lines: lyricsWindow.lyrics.lines(title: s.title, artist: s.artist)))
+        if d != dress { dress = d }
     }
 
     private func receive(_ l: [Float]) {
@@ -743,6 +759,7 @@ struct LyricsButton: View {
 struct ProgressBar: View {
     @ObservedObject var spotify: Player
     var flow: FlowStyle?
+    var snow = false
     @State private var dragValue: Double?
 
     var body: some View {
@@ -758,6 +775,8 @@ struct ProgressBar: View {
                             .frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
                     }
                     .frame(height: dragValue == nil ? 4 : 6)
+                    .overlay { if snow { BarSnow().fill(SnowColor.fill).transition(.opacity) } }
+                    .animation(.easeInOut(duration: 0.5), value: snow)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -831,6 +850,17 @@ struct IslandView: View {
             removal: .offset(x: -28 * d).combined(with: .opacity))
     }
 
+    /// Drops onto the cover when a song with a theme starts
+    private func hat(_ size: CGFloat, low: Bool = false) -> some View {
+        ZStack {
+            if !model.dress.hat.isEmpty {
+                CoverHat(kind: model.dress.hat, size: size, low: low)
+                    .transition(.offset(y: -size * 0.5).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.6).delay(0.25), value: model.dress.hat)
+    }
+
     private var collapsed: some View {
         let h = collapsedSize.height
         return HStack {
@@ -839,6 +869,7 @@ struct IslandView: View {
                     .id(spotify.trackKey)
                     .transition(change)
             }
+            .overlay { hat(min(h - 12, CGFloat(prefs.ear) - 14), low: true) }
             Spacer()
             Bars(hub: model.hub, style: prefs.barStyle(spotify), count: 5, width: 2.5, height: h - 14)
                 .frame(width: Bars.size(count: 5, width: 2.5, height: 0).width, height: h - 14)
@@ -886,6 +917,7 @@ struct IslandView: View {
                         .transition(change)
                 }
                 .frame(width: art, height: art)
+                .overlay { hat(art) }
                 .contentShape(Rectangle())
                 .onTapGesture { spotify.reveal() }
                 .help(tr("Открыть в %@", "\(spotify.source.name)"))
@@ -908,7 +940,7 @@ struct IslandView: View {
             if voice.listening || !voice.status.isEmpty {
                 VoiceRow(voice: voice, color: spotify.accent)
             } else {
-                ProgressBar(spotify: spotify, flow: prefs.flow(spotify))
+                ProgressBar(spotify: spotify, flow: prefs.flow(spotify), snow: model.dress.snow)
             }
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {

@@ -230,7 +230,17 @@ extension LetterLayout {
 }
 
 /// "santa" is drawn, anything else is an emoji
-private enum HatArt {
+enum HatArt {
+    /// One hat on a square picture twice its width, the middle of the brim in the centre
+    static func picture(_ kind: String, width: CGFloat) -> CGImage? {
+        let side = width * 2, k: CGFloat = 3, px = Int((side * k).rounded(.up))
+        guard px > 0, let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(px)); ctx.scaleBy(x: k, y: -k)
+        draw(kind, .init(center: CGPoint(x: side / 2, y: side / 2), width: width, angle: 0), in: ctx)
+        return ctx.makeImage()
+    }
+
     static func draw(_ kind: String, _ h: LetterLayout.Hat, in ctx: CGContext) {
         let w = h.width * 1.1, t = h.width * 0.95
         ctx.saveGState()

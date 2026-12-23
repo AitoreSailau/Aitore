@@ -46,6 +46,10 @@ final class Updater {
         didSet { if state != oldValue { onChange?() } }
     }
     var onChange: (() -> Void)?
+    /// An update was found but could not be installed: version and reason (main thread)
+    var onInstallFailed: ((String, String) -> Void)?
+    /// The version the previous copy of the app has just updated itself to
+    private(set) var justInstalled: String?
 
     var currentVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -61,6 +65,7 @@ final class Updater {
         self.quit = quit
         // The previous launch installed this version successfully
         if let pending = defaults.string(forKey: "updatePending"), !Updater.isNewer(pending, than: currentVersion) {
+            justInstalled = currentVersion
             defaults.removeObject(forKey: "updatePending")
         }
     }
@@ -96,6 +101,7 @@ final class Updater {
                 if let error = error {
                     self.busy = false
                     self.state = .failed(error)
+                    self.onInstallFailed?(rel.version, error)
                 } else {
                     self.quit()          // the helper script swaps the bundle and relaunches the app
                 }
@@ -131,6 +137,7 @@ final class Updater {
         if defaults.string(forKey: "updatePending") == version {
             defaults.removeObject(forKey: "updatePending")
             state = .failed(tr("не удалось установить %@ автоматически", "\(version)"))
+            onInstallFailed?(version, tr("новая версия не заменила старую"))
             return
         }
         if autoInstall() { install() } else { state = .available(version) }

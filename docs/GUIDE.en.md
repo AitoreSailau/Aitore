@@ -33,7 +33,7 @@ All settings: **Aitore icon → Settings…** Sections are on the left, and most
 | System Audio Recording | an equalizer that follows the real sound (macOS 14.2 and later) |
 | Microphone and Speech Recognition | voice commands |
 
-After that the app updates itself. It checks for a new version at launch and every 6 hours.
+After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated; switch it off in the Aitore menu.
 
 ## Island
 
@@ -68,7 +68,7 @@ On multicolored covers the lines become multicolored too. You can change this, t
 
 ![Lyrics themes](en/set_themes.jpg)
 
-A theme decorates the lyrics of matching songs. New Year is built in: snow on the letters, Santa hats, a tree.
+A theme decorates the lyrics of matching songs. New Year is built in: snow on the letters, Santa hats, a tree. The island dresses up too: a hat on the cover and snow on the slider.
 
 To make your own, describe it and click **Create a theme**:
 

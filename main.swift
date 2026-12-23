@@ -992,6 +992,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         updater = Updater(autoInstall: { autoUpdate }, quit: { NSApp.terminate(nil) })
         updater.onChange = { [weak self] in self?.refreshUpdateItem() }
+        updater.onInstallFailed = { UpdateNotices.shared.failed($0, $1) }
+        UpdateNotices.shared.start()
+        if let v = updater.justInstalled { UpdateNotices.shared.installed(v) }
 
         buildMenu()
         NotificationCenter.default.addObserver(forName: SettingsWindow.languageChanged, object: nil, queue: .main) { [weak self] _ in
@@ -1074,6 +1077,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoUpdateItem.target = self
         autoUpdateItem.state = autoUpdate ? .on : .off
         menu.addItem(autoUpdateItem)
+        let notices = NSMenuItem(title: tr("Уведомлять об обновлениях"), action: #selector(toggleNotices), keyEquivalent: "")
+        notices.target = self
+        notices.state = UpdateNotices.shared.enabled ? .on : .off
+        menu.addItem(notices)
         refreshUpdateItem()
 
         menu.addItem(.separator())
@@ -1140,6 +1147,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleAutoUpdate() {
         autoUpdate.toggle()
         autoUpdateItem.state = autoUpdate ? .on : .off
+    }
+
+    @objc private func toggleNotices(_ item: NSMenuItem) {
+        UpdateNotices.shared.enabled.toggle()
+        item.state = UpdateNotices.shared.enabled ? .on : .off
     }
 
     private func refreshUpdateItem() {
