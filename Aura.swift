@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - "Mist" background of the lyrics
 //
 // Mist in several colours of the cover drifts behind the text and lights up a grid of small dots where
-// it is dense. The dots are three grids, a little apart and each in its own colour, which makes them
+// it is dense. The dots are three grids, one in the gaps of the other and each in its own colour, which makes them
 // shimmer. As in Flow.swift everything that moves is a Core Animation animation, played by the render
 // server while music plays; on pause it stands still.
 
@@ -129,20 +129,20 @@ struct AuraView: NSViewRepresentable {
         }
 
         // The grid is slanted like in print. One step along either of these brings it onto itself
-        private static let step: CGFloat = 7, slant: CGFloat = 0.30
+        private static let step: CGFloat = 10.5, slant: CGFloat = 0.30
         private static let along = CGPoint(x: step * cos(slant), y: step * sin(slant))
         private static let across = CGPoint(x: step * cos(slant + .pi / 3), y: step * sin(slant + .pi / 3))
 
-        /// Every grid creeps by one step in its own direction, over and over: the seam can't be seen
+        /// The grids stand in each other's gaps, so that no dots touch, and creep together by one step,
+        /// over and over: the seam can't be seen
         private func creep(_ m: CALayer, _ i: Int) {
-            let u = Self.along, v = Self.across, s = Self.step
-            let start = CGPoint(x: -3 * s + CGFloat(i) * 1.5, y: -3 * s + CGFloat(i) * 0.9)
-            let by = [u, v, CGPoint(x: u.x - v.x, y: u.y - v.y)][i % 3]
+            let u = Self.along, v = Self.across, s = Self.step, third = CGFloat(i) / 3
+            let start = CGPoint(x: -3 * s + (u.x + v.x) * third, y: -3 * s + (u.y + v.y) * third)
             m.position = start
             let a = CABasicAnimation(keyPath: "position")
             a.fromValue = NSValue(point: start)
-            a.toValue = NSValue(point: CGPoint(x: start.x + by.x, y: start.y + by.y))
-            a.duration = [9, 13, 11][i % 3]
+            a.toValue = NSValue(point: CGPoint(x: start.x + u.x, y: start.y + u.y))
+            a.duration = 12
             a.repeatCount = .infinity
             a.isRemovedOnCompletion = false
             m.add(a, forKey: "creep")
@@ -157,7 +157,7 @@ struct AuraView: NSViewRepresentable {
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
             ctx.scaleBy(x: 2, y: 2)
             ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            let u = Self.along, v = Self.across, r: CGFloat = 1.35
+            let u = Self.along, v = Self.across, r: CGFloat = 1.45
             let rows = Int(size.height / v.y) + Int(size.width * u.y / u.x / v.y) + 4
             for b in -rows...rows {
                 // Only the part of the row that crosses the picture
