@@ -717,7 +717,7 @@ final class SettingsWindow {
                 header(tr("Цвета из обложки")),
                 labelRow(tr("Полоски эквалайзера"), barColors),
                 checkbox(tr("Цвета полосок переливаются"), ip.barsFlow) { ip.barsFlow = $0 },
-                checkbox(tr("Градиент на кнопках, ползунке и фоне текста песни"), ip.flowAll) { ip.flowAll = $0 },
+                checkbox(tr("Градиент на кнопках и ползунке"), ip.flowAll) { ip.flowAll = $0 },
                 labelRow(tr("Скорость перелива"), slider(0, 100, ip.flowSpeed, unit: " %") { ip.flowSpeed = $0 }),
                 note(tr("Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется.")),
             ]),
@@ -764,6 +764,10 @@ final class SettingsWindow {
         align.addItems(withTitles: [tr("По левому краю"), tr("По центру")])
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
+        let backdrop = NSPopUpButton()
+        backdrop.addItems(withTitles: LyricsBackdrop.allCases.map { $0.title })
+        backdrop.selectItem(at: lp.backdrop.rawValue)
+        bind(backdrop) { [unowned backdrop] in lp.backdrop = LyricsBackdrop(rawValue: backdrop.indexOfSelectedItem) ?? .mist }
         let openLyrics = NSButton(title: tr("Показать / скрыть окно"), target: nil, action: nil)
         bind(openLyrics) { island?.model.lyricsWindow.toggle() }
         let resetLyrics = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
@@ -779,6 +783,11 @@ final class SettingsWindow {
                 labelRow(tr("Размер текста"), slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
                 labelRow(tr("Непрозрачность фона"), slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
                 note(tr("0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки.")),
+                labelRow(tr("Фон"), backdrop),
+                labelRow(tr("Точки"), slider(0, 100, Int(lp.dots), unit: " %") { lp.dots = Double($0) }),
+                labelRow(tr("Скорость тумана"), slider(0, 100, Int(lp.mistMotion), unit: " %") { lp.mistMotion = Double($0) }),
+                labelRow(tr("Смена цвета"), slider(0, 100, Int(lp.mistPace), unit: " %") { lp.mistPace = Double($0) }),
+                note(tr("Эти три настройки — для «Тумана». Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
                 labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow(tr("Выравнивание"), align),

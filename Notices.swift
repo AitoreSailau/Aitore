@@ -12,7 +12,7 @@ final class UpdateNotices: NSObject, UNUserNotificationCenterDelegate {
     /// What a version brought, in a few words. Without an entry the notification only names the version
     private static func news(_ version: String) -> String? {
         switch version {
-        case "2.1.1": return tr("Новогодняя шапка и снег в островке, а у прозрачного караоке больше нет рамки на белом фоне.")
+        case "2.1.1": return tr("Новогодние шапка и снег в островке и туман с точками в караоке.")
         default: return nil
         }
     }

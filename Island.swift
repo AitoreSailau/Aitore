@@ -94,10 +94,9 @@ final class IslandPrefs: ObservableObject {
     func barStyle(_ s: Player) -> BarStyle {
         BarStyle(colors: barColors, palette: s.palette, round: barsFlow && s.playing ? round : nil)
     }
-    /// nil: buttons, progress bar and lyrics background keep the one accent colour
-    func flow(_ s: Player) -> FlowStyle? {
-        flowAll ? FlowStyle(palette: s.palette, round: s.playing ? round : nil) : nil
-    }
+    /// nil: buttons, progress bar and lock screen keep the one accent colour
+    func flow(_ s: Player) -> FlowStyle? { flowAll ? flowStyle(s) : nil }
+    func flowStyle(_ s: Player) -> FlowStyle { FlowStyle(palette: s.palette, round: s.playing ? round : nil) }
 
     func side(_ b: IslandButton) -> IslandButton.Side { sides[b] ?? b.defaultSide }
     func setSide(_ b: IslandButton, _ s: IslandButton.Side) {
@@ -403,7 +402,7 @@ final class IslandModel: ObservableObject {
     lazy var voice = VoiceAssistant(spotify: spotify)
     lazy var lockScreen = LockScreen(spotify: spotify)
     @Published var expanded = false
-    /// What the theme of the song puts on the cover and the progress bar
+    /// What the theme of the song puts on the cover and along the bottom
     @Published private(set) var dress = IslandDress(nil)
     private var bag: [AnyCancellable] = []
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
@@ -759,7 +758,6 @@ struct LyricsButton: View {
 struct ProgressBar: View {
     @ObservedObject var spotify: Player
     var flow: FlowStyle?
-    var snow = false
     @State private var dragValue: Double?
 
     var body: some View {
@@ -774,9 +772,7 @@ struct ProgressBar: View {
                         Group { if let f = flow { FlowView(style: f).clipShape(Capsule()) } else { Capsule().fill(spotify.accent) } }
                             .frame(width: g.size.width * CGFloat(min(pos / dur, 1)))
                     }
-                    .frame(height: dragValue == nil ? (snow ? 5 : 4) : 6)
-                    .overlay { if snow { BarSnow().fill(SnowColor.fill).transition(.opacity) } }
-                    .animation(.easeInOut(duration: 0.5), value: snow)
+                    .frame(height: dragValue == nil ? 4 : 6)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0)
@@ -823,6 +819,12 @@ struct IslandView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 IslandShape(radius: radius).fill(Color.black)
+                if model.dress.snow {
+                    IslandSnow().fill(SnowColor.fill)
+                        .frame(height: isExpanded ? 16 : 5)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 if isExpanded { expanded.transition(.opacity) } else { collapsed.transition(.opacity) }
             }
             .frame(width: size.width, height: size.height)
@@ -832,6 +834,7 @@ struct IslandView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: isExpanded)
+        .animation(.easeOut(duration: 0.7), value: model.dress.snow)
     }
 
     /// New cover and text slide in from the side the music moved to, the old ones slide out the other way
@@ -940,7 +943,7 @@ struct IslandView: View {
             if voice.listening || !voice.status.isEmpty {
                 VoiceRow(voice: voice, color: spotify.accent)
             } else {
-                ProgressBar(spotify: spotify, flow: prefs.flow(spotify), snow: model.dress.snow)
+                ProgressBar(spotify: spotify, flow: prefs.flow(spotify))
             }
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {

@@ -59,6 +59,7 @@ Open them with **TT**.
 - **Click a line** to jump to it in the song.
 - **Drag an edge or a corner** to resize the window, **drag the text** to move it.
 - **Pinch on the trackpad** to change the text size.
+- **Background:** mist with dots in the colors of the cover, flowing colors or one color. The speed of the mist, the brightness of the dots and the color change can be set.
 - **Background opacity:** at 0% only the glowing text is left.
 - **Line offset** helps when the lyrics run early or late.
 
@@ -68,7 +69,7 @@ On multicolored covers the lines become multicolored too. You can change this, t
 
 ![Lyrics themes](en/set_themes.jpg)
 
-A theme decorates the lyrics of matching songs. New Year is built in: snow on the letters, Santa hats, a tree. The island dresses up too: a hat on the cover and snow on the slider.
+A theme decorates the lyrics of matching songs. New Year is built in: snow on the letters, Santa hats, a tree. The island dresses up too: a hat on the cover and a snowdrift along the bottom.
 
 To make your own, describe it and click **Create a theme**:
 

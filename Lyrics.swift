@@ -23,12 +23,18 @@ final class LyricsPrefs: ObservableObject {
     @Published var corner = d.object(forKey: "lyricsCorner") as? Double ?? 10 { didSet { Self.d.set(corner, forKey: "lyricsCorner") } }
     /// 0...1: glow of the line being sung
     @Published var glow = d.object(forKey: "lyricsGlow") as? Double ?? 0.5 { didSet { Self.d.set(glow, forKey: "lyricsGlow") } }
+    @Published var backdrop = LyricsBackdrop(rawValue: d.object(forKey: "lyricsBackdrop") as? Int ?? 0) ?? .mist { didSet { Self.d.set(backdrop.rawValue, forKey: "lyricsBackdrop") } }
+    /// 0...100: brightness of the dots in the mist, and how fast its colours change
+    @Published var dots = d.object(forKey: "lyricsDots") as? Double ?? 50 { didSet { Self.d.set(dots, forKey: "lyricsDots") } }
+    @Published var mistPace = d.object(forKey: "lyricsMistPace") as? Double ?? 40 { didSet { Self.d.set(mistPace, forKey: "lyricsMistPace") } }
+    /// 0...100: how fast the mist drifts
+    @Published var mistMotion = d.object(forKey: "lyricsMistMotion") as? Double ?? 50 { didSet { Self.d.set(mistMotion, forKey: "lyricsMistMotion") } }
     /// No background at all: only the glowing text is on screen
     var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0 }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50 }
 }
 
 final class Lyrics: ObservableObject {
@@ -189,7 +195,7 @@ struct LyricsView: View {
     private var background: Double { prefs.textOnly ? (hover ? 0.35 : 0) : prefs.opacity }
 
     var body: some View {
-        let theme = self.theme
+        let theme = self.theme, ownColors = theme?.backgroundColor.isEmpty ?? true
         return ZStack(alignment: .top) {
             // Frosted glass tinted with the artwork colour; the opacity slider fades both
             if example == nil { Blur(radius: prefs.corner).opacity(background) }
@@ -198,9 +204,17 @@ struct LyricsView: View {
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 .opacity(background)
                 .animation(.easeInOut(duration: 0.5), value: spotify.accent)
-            // Flowing colours instead of the accent, unless the theme has its own background
-            if let f = colors.flow(spotify), theme.map({ $0.backgroundColor.isEmpty }) ?? true {
-                FlowView(style: f, span: 0.7)
+            // Instead of the accent, unless the theme has its own background
+            if prefs.backdrop == .mist, ownColors {
+                Color.black.opacity(0.28)
+                    .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
+                    .opacity(background)
+                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, playing: spotify.playing && background > 0))
+                    .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
+                    .opacity(background)
+                    .allowsHitTesting(false)
+            } else if prefs.backdrop == .flow, ownColors {
+                FlowView(style: colors.flowStyle(spotify), span: 0.7)
                     .opacity(0.5)
                     .overlay(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
@@ -290,14 +304,17 @@ struct LyricsView: View {
         let white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
         let textColor = color(theme?.textColor)
         let rainbow = prefs.rainbow && textColor == nil && spotify.palette.count >= 4
-        let clear = 0.3 * (1 - prefs.opacity) + (rainbow ? 0.15 : 0)       // brighter without a background
+        // The mist has the colours of the cover too: lines on it are paler, with a dark edge
+        let mist = prefs.backdrop == .mist && !prefs.textOnly && theme?.backgroundColor.isEmpty ?? true
+        let pale = { (c: NSColor, t: CGFloat) in mist ? Palette.mix(c, white, t) : c }
+        let clear = 0.3 * (1 - prefs.opacity) + (rainbow ? 0.15 : 0) + (mist ? 0.15 : 0)       // brighter without a background
         return LinesView(lines: lyrics.lines, current: lyrics.current, style: LineStyle(
             theme: theme ?? Self.noTheme, fontSize: prefs.fontSize, centered: prefs.centered, synced: lyrics.synced,
-            colors: rainbow ? spotify.palette : [textColor ?? white],
-            current: rainbow || textColor != nil || !prefs.accentLine ? nil : spotify.palette.first,
+            colors: rainbow ? spotify.palette.map { pale($0, 0.45) } : [textColor ?? white],
+            current: rainbow || textColor != nil || !prefs.accentLine ? nil : spotify.palette.first.map { pale($0, 0.35) },
             past: 0.3 + clear, next: 0.5 + clear,
             glow: prefs.glow, glowColor: rainbow ? nil : color(theme?.glowColor) ?? spotify.palette.first,
-            edge: 1 - prefs.opacity)) { line in
+            edge: max(1 - prefs.opacity, mist ? 0.75 : 0))) { line in
                 if lyrics.synced { spotify.seek(line.time) }
             }
     }

@@ -17,8 +17,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/"      # drawn by tools/icon.swift
 cp -R lproj/ "$APP/Contents/Resources/"
 
-swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Language.swift Updater.swift Notices.swift Player.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Dress.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift Support.swift -o build/aitore_arm
-swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Language.swift Updater.swift Notices.swift Player.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Dress.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift Support.swift -o build/aitore_x86
+swiftc -O -swift-version 5 -target arm64-apple-macos12.0  main.swift Language.swift Updater.swift Notices.swift Player.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Dress.swift Aura.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift Support.swift -o build/aitore_arm
+swiftc -O -swift-version 5 -target x86_64-apple-macos12.0 main.swift Language.swift Updater.swift Notices.swift Player.swift Island.swift Lyrics.swift Voice.swift Settings.swift Themes.swift Dress.swift Aura.swift Flow.swift Letters.swift Lines.swift Resize.swift LockScreen.swift Support.swift -o build/aitore_x86
 lipo -create build/aitore_arm build/aitore_x86 -output "$APP/Contents/MacOS/Aitore"
 rm build/aitore_arm build/aitore_x86
 

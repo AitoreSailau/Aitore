@@ -70,7 +70,7 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     var letterHat = ""
     var letterHatAmount = 35.0  // 0...100
     static let santa = "santa"
-    /// The hat and the snow also dress the island: the cover and the progress bar
+    /// The hat and the snow also dress the island: the cover and the bottom edge
     var onIsland = true
     /// The built-in theme follows the language of the app until it is renamed
     var displayName: String { id == Self.newYearID && name == "Новый год" ? tr("Новый год") : name }

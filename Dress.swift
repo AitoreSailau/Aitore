@@ -5,7 +5,7 @@ import Combine
 // MARK: - The island dressed by the lyrics theme
 //
 // While a song with a theme plays, the island wears what the theme puts on the letters: its hat hangs
-// on the corner of the cover and its snow lies on the progress bar. Nothing here moves by itself.
+// on the corner of the cover and its snow lies along the bottom. Nothing here moves by itself.
 
 struct IslandDress: Equatable {
     var hat = ""            // like LyricsTheme.letterHat
@@ -49,25 +49,21 @@ struct CoverHat: View {
     }
 }
 
-/// A few small drifts on a horizontal bar whose top edge is the top of the rectangle. They only grow
-/// upwards and leave most of the edge bare: the bar itself has to stay readable
-struct BarSnow: Shape {
-    var height: CGFloat = 3.6
+/// A snowdrift along the bottom of the island, under the buttons. It fills its frame
+struct IslandSnow: Shape {
     func path(in r: CGRect) -> Path {
+        func hill(_ x: CGFloat) -> CGFloat { 0.62 + 0.24 * sin(x / 58 + 0.9) + 0.10 * sin(x / 23 + 2.2) + 0.04 * sin(x / 9) }
         var p = Path()
-        // Uneven steps and sizes, the same every time
-        let gaps: [CGFloat] = [26, 40, 18, 52, 30, 44], widths: [CGFloat] = [34, 18, 46, 24, 38, 16]
-        var x = r.minX + 5, n = 0
-        while x + 12 < r.maxX - 5 {
-            let w = min(widths[n % widths.count], r.maxX - 5 - x), h = height * (0.6 + 0.4 * w / 46)
-            // One side steeper than the other, turned around every time
-            let top = x + w * (n % 2 == 0 ? 0.36 : 0.64)
-            p.move(to: CGPoint(x: x, y: r.minY + 0.3))
-            p.addCurve(to: CGPoint(x: top, y: r.minY - h), control1: CGPoint(x: x + w * 0.10, y: r.minY - h * 0.35), control2: CGPoint(x: top - w * 0.18, y: r.minY - h))
-            p.addCurve(to: CGPoint(x: x + w, y: r.minY + 0.3), control1: CGPoint(x: top + w * 0.18, y: r.minY - h), control2: CGPoint(x: x + w * 0.90, y: r.minY - h * 0.35))
-            p.closeSubpath()
-            x += w + gaps[n % gaps.count]; n += 1
+        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        var x = r.minX
+        while x <= r.maxX + 2 {
+            // Blown up a little towards both sides
+            let side = abs((x - r.midX) / max(r.width / 2, 1))
+            p.addLine(to: CGPoint(x: min(x, r.maxX), y: r.maxY - r.height * min(hill(x) * (0.85 + 0.3 * side * side), 1)))
+            x += 2
         }
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.closeSubpath()
         return p
     }
 }

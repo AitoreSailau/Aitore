@@ -53,7 +53,7 @@ final class LinesNSView: NSView {
     private var style: LineStyle?
     private var items: [Item] = []
     private let content = CALayer()
-    /// Without a background the lines fade out at the top and bottom instead of being cut by the window
+    /// The lines fade out at the top and bottom instead of being cut
     private let fade = CAGradientLayer()
     private var offset: CGFloat = 0          // how far the lines are scrolled up
     private var height: CGFloat = 0
@@ -84,7 +84,7 @@ final class LinesNSView: NSView {
     }
 
     private func updateFade() {
-        let on = (style?.edge ?? 0) > 0.97 && bounds.height > 0
+        let on = bounds.height > 0
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if on {
             let part = min(28 / bounds.height, 0.3)
