@@ -786,7 +786,7 @@ final class SettingsWindow {
                 labelRow(tr("Фон"), backdrop),
                 labelRow(tr("Точки"), slider(0, 100, Int(lp.dots), unit: " %") { lp.dots = Double($0) }),
                 labelRow(tr("Скорость тумана"), slider(0, 100, Int(lp.mistMotion), unit: " %") { lp.mistMotion = Double($0) }),
-                labelRow(tr("Волны по точкам"), slider(0, 100, Int(lp.mistWave), unit: " %") { lp.mistWave = Double($0) }),
+                labelRow(tr("Волны и пульсация"), slider(0, 100, Int(lp.mistWave), unit: " %") { lp.mistWave = Double($0) }),
                 labelRow(tr("Смена цвета"), slider(0, 100, Int(lp.mistPace), unit: " %") { lp.mistPace = Double($0) }),
                 note(tr("Эти четыре настройки — для «Тумана». Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
