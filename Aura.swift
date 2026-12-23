@@ -17,12 +17,11 @@ enum LyricsBackdrop: Int, CaseIterable {
     var title: String {
         [tr("Туман с точками"), tr("Переливы"), tr("Один цвет"), tr("Горы"), tr("Кольцо"), tr("Водопад"), tr("Зеркальная волна")][rawValue]
     }
-    /// In the order of the menu
-    static let menu: [LyricsBackdrop] = [.mist, .mountains, .ring, .waterfall, .mirror, .flow, .plain]
-    /// Drawn by the shader below
-    var isDrawn: Bool { self != .flow && self != .plain }
-    /// Has a shape only while there is music to draw
-    var needsMusic: Bool { isDrawn && self != .mist }
+    /// Drawn by the shader below, any of them together; the others are for when none of these is chosen
+    static let drawn: [LyricsBackdrop] = [.mist, .mountains, .ring, .waterfall, .mirror]
+    static let simple: [LyricsBackdrop] = [.flow, .plain]
+    /// Its place in a set of backgrounds kept as one number
+    var bit: Int { 1 << rawValue }
 }
 
 /// Everything from 0 to 100
@@ -39,7 +38,10 @@ struct AuraStyle: Equatable {
     var listen: Listen?
     var playing: Bool
 
-    var kind = LyricsBackdrop.mist
+    /// Bits of the backgrounds drawn together
+    var shapes = LyricsBackdrop.mist.bit
+    /// Has a shape only while there is music to draw
+    var needsMusic: Bool { shapes & ~LyricsBackdrop.mist.bit != 0 }
 
     struct Listen: Equatable { var all: Double, voice: Double, bass: Double, drums: Double, noise: Double }
 
@@ -68,7 +70,7 @@ private final class MistShader {
 
     /// u[0] width, height, pixels per point, dots; u[1] the clocks: fog, colour, dance, waves;
     /// u[2] height of the waves, strength of the pulse, amount of mist, 1 when it listens to the music;
-    /// u[3] lead, bass, drums, noise; u[4...7] rings on the water: place, age, strength; u[8] what is drawn,
+    /// u[3] lead, bass, drums, noise; u[4...7] rings on the water: place, age, strength; u[8] what is drawn, as bits,
     /// time since the last row, how big the song is now; then the ring of colours, 12 muted, 12 bright.
     /// rows: the spectrum of the last 4 seconds, newest first; trail: height and strength of the lead in each
     private static let source = """
@@ -139,8 +141,9 @@ private final class MistShader {
         return mix(trail[int(r)], trail[int(r) + 1], fract(r));
     }
 
-    // Brightness and hue of the four shapes made of the spectrum. The middle of the window is where voices are
-    static float2 shape(int kind, float2 p, float2 size, constant float *rows, constant float2 *trail, float slide, float big, float t) {
+    // Brightness and hue of the four shapes made of the spectrum. The middle of the window is where voices are.
+    // axis: height of the middle of the ring and of the wave
+    static float2 shape(int kind, float2 p, float2 size, float axis, constant float *rows, constant float2 *trail, float slide, float big, float t) {
         float2 mid = size / 2;
         if (kind == 3) {                                     // mountains: a landscape that comes from afar
             for (int i = 0; i < 22; i++) {
@@ -156,7 +159,7 @@ private final class MistShader {
             return float2(0);
         }
         if (kind == 4) {                                     // ring: the spectrum around a circle, echoes run outwards
-            float2 q = p - float2(mid.x, (size.y + 40) / 2);
+            float2 q = p - float2(mid.x, axis);
             float r = length(q), least = min(size.x, size.y), inner = least * (0.15 + 0.05 * big);
             float v = abs(atan2(q.x, -q.y)) / 3.14159265;     // the top and round both sides
             float tall = heard(rows, 0, 0.12 + 0.80 * v) * least * 0.24, d = r - inner;
@@ -171,7 +174,7 @@ private final class MistShader {
             float x = p.x / size.x - mix(0.28, 0.80, l.x), run = l.y * exp(-x * x / 0.0011);
             return float2(clamp(pow(v, 1.25) * 1.05 + 0.75 * run, 0.0, 1.0) * (1 - 0.62 * y), 0.55 * (1 - v) + 0.15);
         }
-        float m = abs(p.x - mid.x) / mid.x, off = abs(p.y - (size.y + 40) / 2), sum = 0, hue = 0;      // mirrored wave
+        float m = abs(p.x - mid.x) / mid.x, off = abs(p.y - axis), sum = 0, hue = 0;      // mirrored wave
         for (int k = 0; k < 3; k++) {
             float v = 0;
             for (int j = -2; j <= 2; j++) {
@@ -186,12 +189,32 @@ private final class MistShader {
         return float2(sum, hue);
     }
 
+    // The chosen shapes together. The waterfall is furthest back, then the wave, then the ring; the mountains
+    // stand in front and hide what is behind them, the ring rises above them like a sun
+    static float2 shapes(int set, float2 p, float2 size, constant float *rows, constant float2 *trail, float slide, float big, float t) {
+        bool hills = set & 8, others = set & (16 | 32 | 64);
+        float axis = hills && others ? 40 + (size.y - 40) * 0.30 : (size.y + 40) / 2;
+        float2 sum = float2(0);
+        const int order[4] = {5, 6, 4, 3};
+        for (int i = 0; i < 4; i++) {
+            int kind = order[i];
+            if (!(set & (1 << kind))) continue;
+            float2 s = shape(kind, p, size, axis, rows, trail, slide, big, t);
+            if (kind == 5 && (set & (8 | 16 | 64))) s.x *= 0.55;
+            // What is in front keeps its colour and dims the rest
+            float cover = kind == 3 ? smoothstep(0.0, 0.05, s.x) * 0.85 : clamp(s.x * 1.2, 0.0, 0.9);
+            sum = float2(max(s.x, sum.x * (1 - cover)), mix(sum.y, s.y, sum.x > 0 ? smoothstep(-0.12, 0.12, s.x - sum.x * (1 - cover)) : 1.0));
+        }
+        return sum;
+    }
+
     fragment float4 mist(float4 px [[position]], constant float4 *u [[buffer(0)]],
                          constant float *rows [[buffer(1)]], constant float2 *trail [[buffer(2)]]) {
         float2 size = u[0].xy, p = px.xy / u[0].z;
         float fogTime = u[1].x, hueTime = u[1].y, dance = u[1].z, t = u[1].w, high = u[2].x, beat = u[2].y;
         float amount = u[2].z, listens = u[2].w, lead = u[3].x, bass = u[3].y, drums = u[3].z, hiss = u[3].w;
-        int kind = int(u[8].x);
+        int set = int(u[8].x);
+        bool misty = set & 1;
         float slide = u[8].y, big = u[8].z;
         constant float4 *haze = u + 9, *bright = u + 21;
 
@@ -245,13 +268,13 @@ private final class MistShader {
         float crest = water.z * min(high * 1.7, 1.4) + splash * 1.2;
         // The melody: now in the middle, a moment ago further out; as high as its note, as bright as it is strong
         float ribbon = 0;
-        if (listens > 0 && kind == 0) {
+        if (listens > 0 && misty) {
             float side = abs(p.x - size.x / 2) / (size.x / 2);
             // Drawn as one soft line, not note by note
             float at = max(side * 40 - slide, 0.0);
             float2 l = led(trail, at) * 0.28 + (led(trail, at + 2) + led(trail, max(at - 2, 0.0))) * 0.21 + (led(trail, at + 4.5) + led(trail, max(at - 4.5, 0.0))) * 0.15;
             float d = p.y - mix(size.y * 0.90, 56 + (size.y - 56) * 0.12, l.x), wide = 15 + 30 * l.y;
-            ribbon = listens * min(u[3].x * 0.25 + l.y, 1.2) * exp(-d * d / (wide * wide)) * (1 - 0.75 * side * side);
+            ribbon = listens * min(u[3].x * 0.25 + l.y, 1.2) * exp(-d * d / (wide * wide)) * (1 - 0.75 * side * side) * (set > 1 ? 0.45 : 1.0);
         }
         // Noise: specks that sink from top to bottom, more of them the noisier it is
         float rain = 0;
@@ -260,8 +283,9 @@ private final class MistShader {
             float down = p.y / size.y, head = fract(fall), behind = head - down, few = hash(float2(lane, floor(fall) + 0.5));
             rain = behind > 0 && few < 0.55 * hiss ? exp(-behind * 11) * smoothstep(0.0, 0.03, behind) * min(hiss * 1.3, 1.0) * (1 - down * 0.5) : 0.0;
         }
-        float2 form = kind == 0 ? float2(0) : shape(kind, p, size, rows, trail, slide, big, t);
-        float calm = kind == 0 ? 1.0 : 0.30;            // behind a shape the mist steps back
+        float2 form = set <= 1 ? float2(0) : shapes(set, p, size, rows, trail, slide, big, t);
+        // Behind a shape the mist steps back, further when it was not asked for
+        float calm = set <= 1 ? 1.0 : misty ? 0.85 * (1 - 0.6 * clamp(form.x * 1.5, 0.0, 1.0)) : 0.30;
         float light = calm * (here.x * (0.72 + 0.55 * crest + 0.10 * drums) + 0.30 * max(crest, 0.0) + 0.55 * pulse * (0.35 + here.x))
                     + 0.85 * ribbon + 0.80 * rain + 0.76 * form.x * (1 + 0.12 * drums);
         float radius = 1.4 * (1 + 0.13 * clamp(crest, -1.0, 1.0) + 0.12 * min(pulse + ribbon + form.x, 1.2)), soft = 0.6 / u[0].z + 0.12;
@@ -270,7 +294,7 @@ private final class MistShader {
         float a = clamp(calm * (0.50 * here.x * (1 + 0.38 * crest) + 0.10 * max(crest, 0.0)) + 0.20 * ribbon + 0.40 * form.x, 0.0, 0.8);
         float hue = hueTime + mix(here.y, form.y, clamp(form.x * 3, 0.0, 1.0));
         float3 mist = ring(haze, hue);
-        float3 shine = ring(bright, hue + float(color) / (kind == 0 ? 3.0 : 9.0));
+        float3 shine = ring(bright, hue + float(color) / (set <= 1 ? 3.0 : 9.0));
         float whole = dot + a * (1 - dot);
         return float4(shine * dot + mist * a * (1 - dot), whole);
     }
@@ -348,7 +372,7 @@ struct AuraView: NSViewRepresentable {
         /// Draws only while there is something to see
         private func run() {
             let on = style?.playing == true && window?.occlusionState.contains(.visible) == true && shader != nil
-            BeatFinder.shared.wanted = on && (style?.listen != nil || style?.kind.needsMusic == true)
+            BeatFinder.shared.wanted = on && (style?.listen != nil || style?.needsMusic == true)
             guard on != (timer != nil) else { return }
             guard on else { timer?.cancel(); timer = nil; return }
             last = CACurrentMediaTime()
@@ -382,7 +406,7 @@ struct AuraView: NSViewRepresentable {
         private func hear(_ s: AuraStyle, _ now: CFTimeInterval, _ dt: Double) {
             stones.removeAll { now - $0.since > 2.6 }
             let map = SongMap.shared, time = map.position(), l = s.listen ?? .init(all: 50, voice: 70, bass: 35, drums: 20, noise: 40)
-            guard s.listen != nil || s.kind.needsMusic, let b = BeatFinder.shared.current(now) else {
+            guard s.listen != nil || s.needsMusic, let b = BeatFinder.shared.current(now) else {
                 listening = max(listening - Float(dt), 0)
                 music *= Float(exp(-dt / 0.4))
                 big += (0.5 - big) * Float(1 - exp(-dt / 1.2))
@@ -463,7 +487,7 @@ struct AuraView: NSViewRepresentable {
             for i in 0..<4 {
                 u.append(i < stones.count ? SIMD4(Float(stones[i].at.x), Float(stones[i].at.y), Float(now - stones[i].since), stones[i].power) : SIMD4(repeating: 0))
             }
-            u.append(SIMD4(Float(s.kind.rawValue), Float(slide), big, 0))
+            u.append(SIMD4(Float(s.shapes), Float(slide), big, 0))
             for (a, b) in zip(oldRing, ring) { u.append(a + (b - a) * k) }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = target.texture

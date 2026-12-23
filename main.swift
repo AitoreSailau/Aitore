@@ -764,10 +764,13 @@ final class SettingsWindow {
         align.addItems(withTitles: [tr("По левому краю"), tr("По центру")])
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
-        let backdrop = NSPopUpButton()
-        backdrop.addItems(withTitles: LyricsBackdrop.menu.map { $0.title })
-        backdrop.selectItem(at: LyricsBackdrop.menu.firstIndex(of: lp.backdrop) ?? 0)
-        bind(backdrop) { [unowned backdrop] in lp.backdrop = LyricsBackdrop.menu[max(backdrop.indexOfSelectedItem, 0)] }
+        let simple = NSPopUpButton()
+        simple.addItems(withTitles: LyricsBackdrop.simple.map { $0.title })
+        simple.selectItem(at: LyricsBackdrop.simple.firstIndex(of: lp.simple) ?? 0)
+        bind(simple) { [unowned simple] in lp.simple = LyricsBackdrop.simple[max(simple.indexOfSelectedItem, 0)] }
+        let picks: [NSView] = LyricsBackdrop.drawn.map { b -> NSView in
+            checkbox(b.title, lp.shapes & b.bit != 0) { on in lp.shapes = on ? lp.shapes | b.bit : lp.shapes & ~b.bit }
+        }
         let openLyrics = NSButton(title: tr("Показать / скрыть окно"), target: nil, action: nil)
         bind(openLyrics) { island?.model.lyricsWindow.toggle() }
         let resetLyrics = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
@@ -783,17 +786,6 @@ final class SettingsWindow {
                 labelRow(tr("Размер текста"), slider(12, 48, Int(lp.fontSize), unit: " pt") { lp.fontSize = Double($0) }),
                 labelRow(tr("Непрозрачность фона"), slider(0, 100, Int((lp.opacity * 100).rounded()), unit: " %") { lp.opacity = Double($0) / 100 }),
                 note(tr("0 % — фона нет, виден только светящийся текст. Наведите мышь на текст,\nчтобы появились рамка и кнопки.")),
-                labelRow(tr("Фон"), backdrop),
-                labelRow(tr("Точки"), slider(0, 100, Int(lp.dots), unit: " %") { lp.dots = Double($0) }),
-                labelRow(tr("Количество тумана"), slider(0, 100, Int(lp.mistAmount), unit: " %") { lp.mistAmount = Double($0) }),
-                labelRow(tr("Скорость тумана"), slider(0, 100, Int(lp.mistMotion), unit: " %") { lp.mistMotion = Double($0) }),
-                labelRow(tr("Движение точек"), slider(0, 100, Int(lp.mistDance), unit: " %") { lp.mistDance = Double($0) }),
-                checkbox(tr("Волны по точкам"), lp.wavesOn) { lp.wavesOn = $0 },
-                labelRow(tr("Сила волн"), slider(5, 100, Int(lp.mistWaves), unit: " %") { lp.mistWaves = Double($0) }),
-                checkbox(tr("Пульсация точек"), lp.pulseOn) { lp.pulseOn = $0 },
-                labelRow(tr("Сила пульсации"), slider(5, 100, Int(lp.mistPulse), unit: " %") { lp.mistPulse = Double($0) }),
-                labelRow(tr("Смена цвета"), slider(0, 100, Int(lp.mistPace), unit: " %") { lp.mistPace = Double($0) }),
-                note(tr("Всё это — для фонов из точек. Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
                 labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow(tr("Выравнивание"), align),
@@ -804,6 +796,23 @@ final class SettingsWindow {
             separator(),
             vstack([
                 header(tr("Фон под музыку")),
+                note(tr("Отметьте один фон или несколько: они рисуются вместе.")),
+                vstack(picks),
+                labelRow(tr("Если ничего не отмечено"), simple),
+                labelRow(tr("Точки"), slider(0, 100, Int(lp.dots), unit: " %") { lp.dots = Double($0) }),
+                labelRow(tr("Количество тумана"), slider(0, 100, Int(lp.mistAmount), unit: " %") { lp.mistAmount = Double($0) }),
+                labelRow(tr("Скорость тумана"), slider(0, 100, Int(lp.mistMotion), unit: " %") { lp.mistMotion = Double($0) }),
+                labelRow(tr("Движение точек"), slider(0, 100, Int(lp.mistDance), unit: " %") { lp.mistDance = Double($0) }),
+                checkbox(tr("Волны по точкам"), lp.wavesOn) { lp.wavesOn = $0 },
+                labelRow(tr("Сила волн"), slider(5, 100, Int(lp.mistWaves), unit: " %") { lp.mistWaves = Double($0) }),
+                checkbox(tr("Пульсация точек"), lp.pulseOn) { lp.pulseOn = $0 },
+                labelRow(tr("Сила пульсации"), slider(5, 100, Int(lp.mistPulse), unit: " %") { lp.mistPulse = Double($0) }),
+                labelRow(tr("Смена цвета"), slider(0, 100, Int(lp.mistPace), unit: " %") { lp.mistPace = Double($0) }),
+                note(tr("Всё это — для фонов из точек. Цвета берутся с обложки и меняются\nне спеша, 0 % — не меняются. На паузе всё замирает.")),
+            ]),
+            separator(),
+            vstack([
+                header(tr("Как фон слушает музыку")),
                 checkbox(tr("Туман слушает музыку"), lp.listens) { lp.listens = $0 },
                 labelRow(tr("Общая сила"), slider(0, 100, Int(lp.hearAll), unit: " %") { lp.hearAll = Double($0) }),
                 labelRow(tr("Голос и мелодия"), slider(0, 100, Int(lp.hearVoice), unit: " %") { lp.hearVoice = Double($0) }),

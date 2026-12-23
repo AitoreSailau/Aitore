@@ -59,7 +59,7 @@ Open them with **TT**.
 - **Click a line** to jump to it in the song.
 - **Drag an edge or a corner** to resize the window, **drag the text** to move it.
 - **Pinch on the trackpad** to change the text size.
-- **Background:** mist, mountains, a ring, a waterfall or a mirrored wave made of dots, flowing colors or one color. They follow the voice, without it the melody, and swell before the chorus. Amount, speed and strength of everything can be set.
+- **Background:** mist, mountains, a ring, a waterfall or a mirrored wave made of dots, flowing colors or one color. The dotted ones can be combined, see “Background to the music” in the lyrics settings. They follow the voice, without it the melody, and swell before the chorus. Amount, speed and strength of everything can be set.
 - **Background opacity:** at 0% only the glowing text is left.
 - **Line offset** helps when the lyrics run early or late.
 
