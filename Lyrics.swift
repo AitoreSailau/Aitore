@@ -36,12 +36,23 @@ final class LyricsPrefs: ObservableObject {
     @Published var wavesOn = d.object(forKey: "lyricsWavesOn") as? Bool ?? true { didSet { Self.d.set(wavesOn, forKey: "lyricsWavesOn") } }
     @Published var pulseOn = d.object(forKey: "lyricsPulseOn") as? Bool ?? true { didSet { Self.d.set(pulseOn, forKey: "lyricsPulseOn") } }
     @Published var mistWaves = d.object(forKey: "lyricsMistWaves") as? Double ?? 60 { didSet { Self.d.set(mistWaves, forKey: "lyricsMistWaves") } }
+    /// 0...100: a few wisps or dense mist
+    @Published var mistAmount = d.object(forKey: "lyricsMistAmount") as? Double ?? 70 { didSet { Self.d.set(mistAmount, forKey: "lyricsMistAmount") } }
+    /// The mist moves to the music; how strongly, altogether and to each part of it
+    @Published var listens = d.object(forKey: "lyricsListens") as? Bool ?? true { didSet { Self.d.set(listens, forKey: "lyricsListens") } }
+    @Published var hearAll = d.object(forKey: "lyricsHearAll") as? Double ?? 50 { didSet { Self.d.set(hearAll, forKey: "lyricsHearAll") } }
+    @Published var hearBass = d.object(forKey: "lyricsHearBass") as? Double ?? 50 { didSet { Self.d.set(hearBass, forKey: "lyricsHearBass") } }
+    @Published var hearHits = d.object(forKey: "lyricsHearHits") as? Double ?? 50 { didSet { Self.d.set(hearHits, forKey: "lyricsHearHits") } }
+    @Published var hearVoice = d.object(forKey: "lyricsHearVoice") as? Double ?? 50 { didSet { Self.d.set(hearVoice, forKey: "lyricsHearVoice") } }
+    @Published var hearHigh = d.object(forKey: "lyricsHearHigh") as? Double ?? 50 { didSet { Self.d.set(hearHigh, forKey: "lyricsHearHigh") } }
+    var listenStyle: AuraStyle.Listen? { listens ? .init(all: hearAll, bass: hearBass, hits: hearHits, voice: hearVoice, high: hearHigh) : nil }
     /// No background at all: only the glowing text is on screen
     var textOnly: Bool { opacity < 0.03 }
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true }
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; backdrop = .mist; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true; mistAmount = 70
+        listens = true; hearAll = 50; hearBass = 50; hearHits = 50; hearVoice = 50; hearHigh = 50 }
 }
 
 final class Lyrics: ObservableObject {
@@ -167,6 +178,8 @@ final class Lyrics: ObservableObject {
             var idx = -1
             for (i, l) in self.lines.enumerated() { if l.time <= pos { idx = i } else { break } }
             if idx != self.current { self.current = idx }
+            // A line without words is an interlude
+            AuraView.AuraNSView.singing = idx >= 0 && self.lines[idx].text.contains { $0.isLetter }
         }
         tick()
         if spotify.playing {
@@ -216,7 +229,7 @@ struct LyricsView: View {
                 Color.black.opacity(0.28)
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
-                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, waves: prefs.wavesOn ? prefs.mistWaves : 0, pulse: prefs.pulseOn ? prefs.mistPulse : 0, playing: spotify.playing && background > 0))
+                AuraView(style: AuraStyle(palette: spotify.palette, dots: prefs.dots, pace: prefs.mistPace, motion: prefs.mistMotion, dance: prefs.mistDance, waves: prefs.wavesOn ? prefs.mistWaves : 0, pulse: prefs.pulseOn ? prefs.mistPulse : 0, amount: prefs.mistAmount, listen: prefs.listenStyle, playing: spotify.playing && background > 0))
                     .clipShape(RoundedRectangle(cornerRadius: prefs.corner, style: .circular))
                     .opacity(background)
                     .allowsHitTesting(false)

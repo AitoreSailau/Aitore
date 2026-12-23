@@ -181,7 +181,7 @@ final class Spectrum {
     private var mags: [Float]
     private var ringPos = 0
     private var levels = [Float](repeating: 0, count: Spectrum.bands)
-    private var lastFFT: CFTimeInterval = 0
+    private var lastFFT: CFTimeInterval = 0, lastBars: CFTimeInterval = 0
     /// Copied from the setting on the main thread; read on `queue`
     var smoothness = eqSmoothness
 
@@ -334,9 +334,15 @@ final class Spectrum {
             }
         }
         let now = CACurrentMediaTime()
-        guard now - lastFFT >= 1.0 / 24 else { return }
+        // 50 times a second for the background of the lyrics, which moves to the beat; the bars need less
+        let forBeat = BeatFinder.shared.wanted
+        guard now - lastFFT >= (forBeat ? 1.0 / 55 : 1.0 / 24) else { return }
         lastFFT = now
-        analyse()
+        transform()
+        if forBeat { mags.withUnsafeBufferPointer { BeatFinder.shared.feed($0, binHz: sampleRate / Float(n), now: now) } }
+        guard now - lastBars >= 1.0 / 25 else { return }
+        lastBars = now
+        bars()
     }
 
     @inline(__always) private func push(_ s: Float) {
@@ -344,7 +350,7 @@ final class Spectrum {
         ringPos = (ringPos + 1) & (n - 1)
     }
 
-    private func analyse() {
+    private func transform() {
         guard let fft = fft else { return }
         let half = n / 2
         for i in 0..<n { ordered[i] = ring[(ringPos + i) & (n - 1)] * window[i] }
@@ -360,6 +366,10 @@ final class Spectrum {
                 vDSP_zvabs(&split, 1, &mags, 1, vDSP_Length(half))
             }
         }
+    }
+
+    private func bars() {
+        let half = n / 2
         // Log-spaced bands from 45 Hz to 15 kHz
         let smooth = Float(min(max(smoothness, 0), 100)) / 100
         let attack = 0.75 - 0.55 * smooth          // share of the gap closed per frame going up
@@ -426,6 +436,7 @@ final class IslandModel: ObservableObject {
             .sink { [weak self] in self?.updateDress() }
             .store(in: &bag)
         spectrum.onLevels = { [weak self] l in self?.receive(l) }
+        BeatFinder.shared.onWant = { [weak self] in self?.update() }
         // Players open their audio output a moment after they start playing
         spectrum.onFail = { [weak self] in
             self?.retryTimer?.invalidate()
@@ -441,7 +452,7 @@ final class IslandModel: ObservableObject {
     }
 
     private func receive(_ l: [Float]) {
-        guard spectrum.running else { return }
+        guard spectrum.running, active, eqMode == .audio else { return }        // only the background listens
         if l.contains(where: { $0 > 0.02 }) { 
             lastNonSilent = Date()
             if !realSpectrum { realSpectrum = true }     // published: setting it 24 times a second redrew the island each time
@@ -457,11 +468,12 @@ final class IslandModel: ObservableObject {
     /// on pause, with the player closed or with the island hidden nothing runs at all
     func update() {
         spectrum.smoothness = eqSmoothness
-        let want = active && spotify.playing && eqMode != .off
+        let forMist = spotify.playing && BeatFinder.shared.wanted
+        let want = active && spotify.playing && eqMode != .off || forMist
         let bundles = spotify.source.audioBundles
         if spectrum.running, spectrum.bundles != bundles { spectrum.stop() }       // another app took over
         if want {
-            if eqMode == .animation {
+            if eqMode != .audio, !forMist {
                 retryTimer?.invalidate(); retryTimer = nil
                 if spectrum.running { spectrum.stop() }
                 realSpectrum = false
@@ -469,7 +481,9 @@ final class IslandModel: ObservableObject {
                 startedAt = Date(); lastNonSilent = .distantPast
                 spectrum.start(bundles)
             }
-            if fakeTimer == nil {
+            if eqMode == .off || !active {
+                fakeTimer?.invalidate(); fakeTimer = nil
+            } else if fakeTimer == nil {
                 fakeTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in self?.fakeStep() }
             }
         } else {
@@ -704,15 +718,14 @@ struct IconButton: View {
 struct VoiceRow: View {
     @ObservedObject var voice: VoiceAssistant
     let color: Color
-    @State private var pulse = false
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: voice.listening ? "waveform" : "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(color)
-                .scaleEffect(voice.listening && pulse ? 1.15 : 1)
-                .animation(voice.listening ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default, value: pulse)
-                .onAppear { pulse = true }
+            if voice.listening {
+                Bars(hub: voice.hub, style: BarStyle(colors: .single, palette: [Palette.rgb(NSColor(color))]), count: 7, width: 2.5, height: 19)
+                    .frame(width: Bars.size(count: 7, width: 2.5, height: 0).width, height: 19)
+            } else {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundColor(color)
+            }
             Text(voice.listening ? (voice.transcript.isEmpty ? tr("Слушаю…") : voice.transcript) : voice.status)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white)

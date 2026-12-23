@@ -710,6 +710,9 @@ final class VoiceAssistant: ObservableObject {
     private var maxTimer: Timer?
     // End of phrase is decided from the microphone level as well as from the recognizer's partial
     // results: on-device partial results can lag more than a second behind the voice.
+    /// The bars next to the text move with the voice
+    let hub = LevelsHub()
+    private var shown = [Float](repeating: 0, count: Spectrum.bands)
     private let levelLock = NSLock()
     private var noiseFloor: Float = 0
     private var levelSamples = 0
@@ -814,9 +817,27 @@ final class VoiceAssistant: ObservableObject {
         levelLock.lock()
         levelSamples += 1
         if levelSamples <= 12 { noiseFloor = max(noiseFloor, rms) }
-        let loud = levelSamples > 12 && rms > max(noiseFloor * 2.5, 0.006)
+        let loud = levelSamples > 12 && rms > max(noiseFloor * 2.5, 0.006), floor = max(noiseFloor, 0.0015)
         levelLock.unlock()
+        show(ch, n, floor: floor)
         if loud { DispatchQueue.main.async { self.lastLoud = Date() } }
+    }
+
+    /// A buffer lasts up to a tenth of a second: each bar gets a slice of it, the newest in the middle.
+    /// Heights in decibels above the noise of the room
+    private func show(_ ch: UnsafeMutablePointer<Float>, _ n: Int, floor: Float) {
+        let bars = Spectrum.bands, slice = n / bars
+        guard slice > 8 else { return }
+        let heights = (0..<bars).map { b -> Float in
+            var sum: Float = 0
+            for i in b * slice..<(b + 1) * slice { sum += ch[i] * ch[i] }
+            return min(max((20 * log10f(sqrtf(sum / Float(slice)) / floor + 1e-6) - 5) / 30, 0), 1)
+        }
+        DispatchQueue.main.async {
+            guard self.listening, !self.finishing else { return }
+            for b in 0..<bars { self.shown[b] += (heights[b] - self.shown[b]) * (heights[b] > self.shown[b] ? 0.8 : 0.4) }
+            self.hub.send(self.shown)
+        }
     }
 
     private func checkEnd() {
@@ -841,6 +862,8 @@ final class VoiceAssistant: ObservableObject {
         task?.cancel()
         request = nil; task = nil
         listening = false
+        shown = [Float](repeating: 0, count: Spectrum.bands)
+        hub.send(shown)
     }
 
     func finish() {

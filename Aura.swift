@@ -9,7 +9,7 @@ import QuartzCore
 // it is dense. The dots change places in straight rows, past each other, and now and then waves like on
 // water run through them. A wave moves every dot a little differently, which layers can't do, so a small
 // Metal shader draws all of this: the graphics chip works out every point from the time alone. It draws
-// 30 pictures a second, only while music plays and the window can be seen; on pause it stands still.
+// 30 pictures a second, and on request everything moves to the music (Beat.swift). It runs only while music plays and the window can be seen; on pause it stands still.
 
 /// What lies behind the lyrics
 enum LyricsBackdrop: Int, CaseIterable {
@@ -26,7 +26,12 @@ struct AuraStyle: Equatable {
     var dance: Double           // how fast the dots change places; 0: they don't
     var waves: Double           // height of the waves; 0: none
     var pulse: Double           // how strongly dots swell and glow here and there; 0: not at all
+    var amount: Double          // of mist
+    /// Strengths of what moves the background to the music; nil: it doesn't listen
+    var listen: Listen?
     var playing: Bool
+
+    struct Listen: Equatable { var all: Double, bass: Double, hits: Double, voice: Double, high: Double }
 
     /// Steps a second for the clocks of the shader
     var fogRate: Double { 0.3 * pow(8.3, min(max(motion, 0), 100) / 100) }
@@ -52,7 +57,9 @@ private final class MistShader {
     }
 
     /// u[0] width, height, pixels per point, dots; u[1] the clocks: fog, colour, dance, waves;
-    /// u[2] height of the waves, strength of the pulse; then the ring of colours, 12 muted ones and 12 bright ones
+    /// u[2] height of the waves, strength of the pulse, amount of mist, 1 when it listens to the music;
+    /// u[3] bass, hits, voice, high notes; u[4...7] rings on the water: place, age, strength; then the ring
+    /// of colours, 12 muted ones and 12 bright ones
     private static let source = """
     #include <metal_stdlib>
     using namespace metal;
@@ -81,11 +88,11 @@ private final class MistShader {
     }
 
     // Density and hue of the mist
-    static float2 fog(float2 p, float t) {
+    static float2 fog(float2 p, float t, float edge) {
         float2 q = p / 250;
         float2 w = float2(fbm(q * 0.9 + float2(0.045, 0.02) * t), fbm(q * 0.9 + float2(9.2, 3.7) - float2(0.03, 0.04) * t));
         float d = fbm(q * 1.15 + 1.9 * w + float2(0.02, -0.035) * t);
-        return float2(smoothstep(0.36, 0.72, d), w.x * 1.1 + w.y * 0.6);
+        return float2(smoothstep(edge, edge + 0.36, d), w.x * 1.1 + w.y * 0.6);
     }
 
     // A swell: a few bent crests that come from one side, uneven along their length, and run out on the
@@ -113,7 +120,8 @@ private final class MistShader {
     fragment float4 mist(float4 px [[position]], constant float4 *u [[buffer(0)]]) {
         float2 size = u[0].xy, p = px.xy / u[0].z;
         float fogTime = u[1].x, hueTime = u[1].y, dance = u[1].z, t = u[1].w, high = u[2].x, beat = u[2].y;
-        constant float4 *haze = u + 3, *bright = u + 15;
+        float amount = u[2].z, listens = u[2].w, bass = u[3].x, hit = u[3].y, voice = u[3].z, treble = u[3].w;
+        constant float4 *haze = u + 8, *bright = u + 20;
 
         // Water: two swells may cross, and it is never quite still
         float3 water = float3(0);
@@ -123,6 +131,16 @@ private final class MistShader {
             water.xy += 0.22 * float2(sin(p.y / 34 + t * 0.7 + 2 * noise(p / 110)), cos(p.x / 39 - t * 0.6 + 2 * noise(p / 95 + 4)));
         }
         float2 g = p - water.xy * high * 6.5;
+        // A kick of the bass drops a stone into the water
+        float splash = 0;
+        for (int i = 4; i < 8; i++) {
+            if (u[i].w <= 0) continue;
+            float2 v = p - u[i].xy;
+            float d = length(v) + 14 * (noise(p / 60 + float(i)) - 0.5), age = u[i].z, front = (d - 190 * age) / (26 + 30 * age);
+            float ring = exp(-front * front) * exp(-1.9 * age) * u[i].w * smoothstep(0.0, 0.12, age);
+            splash += ring;
+            g -= normalize(v + 0.001) * ring * 5.5 * cos(front * 1.6);
+        }
 
         // Rows of dots, see AuraNSView: every other row glides three places one way, the rest the other way
         const float step = 6.06, apart = step * 0.866025;
@@ -145,13 +163,19 @@ private final class MistShader {
         int color = ((along * int(place) + over * int(row)) % 3 + 3) % 3;
 
         // The mist itself, then the dots in its light
-        float2 here = fog(p, fogTime);
+        // More mist: it starts at a lower density. The bass makes it swell
+        float2 here = fog(p, fogTime, 0.36 + (0.7 - amount) * 0.62 + 0.09 * listens - 0.24 * bass);
+        here.x *= smoothstep(0.0, 0.08, amount) * mix(1.0, 0.70 + 0.55 * bass, listens);
         float2 c = p - (off.x * e + off.y * across);
         float pulse = beat > 0 ? smoothstep(0.42, 1.0, noise(c / 88 + float2(t * 0.09, -t * 0.07)) * (0.85 + 0.35 * sin(t * 1.3 + 7 * noise(c / 200)))) : 0;
         pulse *= beat * 1.5;
-        float crest = water.z * min(high * 1.7, 1.4);
-        float light = here.x * (0.72 + 0.55 * crest) + 0.30 * max(crest, 0.0) + 0.55 * pulse * (0.35 + here.x);
-        float radius = 1.4 * (1 + 0.13 * clamp(crest, -1.0, 1.0) + 0.16 * pulse), soft = 0.6 / u[0].z + 0.12;
+        float crest = water.z * min(high * 1.7, 1.4) + splash * 1.2;
+        // The voice lights up the dots around the line that is sung, high notes single dots like sparks
+        float2 line = (p - float2(size.x / 2, (size.y + 56) / 2)) / float2(size.x * 0.46, 46);
+        float sung = voice * exp(-dot(line, line));
+        float spark = treble > 0.02 && hash(float2(place * 1.7 + 311, row * 2.3 + 97) + floor(t * 9.0) * float2(3.7, 5.1)) > 1 - 0.075 * treble ? treble : 0.0;
+        float light = here.x * (0.72 + 0.55 * crest) + 0.30 * max(crest, 0.0) + 0.55 * pulse * (0.35 + here.x) + hit * (0.10 + 0.50 * here.x) + 0.55 * sung + 0.9 * spark;
+        float radius = 1.4 * (1 + 0.13 * clamp(crest, -1.0, 1.0) + 0.16 * pulse + 0.10 * hit + 0.12 * sung + 0.18 * spark), soft = 0.6 / u[0].z + 0.12;
         float dot = (1 - smoothstep(radius - soft, radius + soft, length(off))) * clamp(light, 0.0, 1.0) * u[0].w;
 
         float a = clamp(0.50 * here.x * (1 + 0.38 * crest) + 0.10 * max(crest, 0.0), 0.0, 0.8);
@@ -174,6 +198,11 @@ struct AuraView: NSViewRepresentable {
         private var observer: NSObjectProtocol?
         private var last: CFTimeInterval = 0
         private var clocks = SIMD4<Double>(Double.random(in: 0...200), Double.random(in: 0...1), 0, Double.random(in: 0...50) * 9)
+        /// Rings on the water: place, when they began, strength
+        private var stones: [(at: CGPoint, since: CFTimeInterval, power: Float)] = []
+        private var kicks = 0, drops = 0, leap = 0.0, music = SIMD4<Float>(repeating: 0), listening: Float = 0
+        /// Set by the window: a line with words is being sung right now
+        static var singing = false
         private var ring: [SIMD4<Float>] = [], oldRing: [SIMD4<Float>] = [], changed: CFTimeInterval = 0
 
         override init(frame: NSRect) {
@@ -227,6 +256,7 @@ struct AuraView: NSViewRepresentable {
         /// Draws only while there is something to see
         private func run() {
             let on = style?.playing == true && window?.occlusionState.contains(.visible) == true && shader != nil
+            BeatFinder.shared.wanted = on && style?.listen != nil
             guard on != (timer != nil) else { return }
             guard on else { timer?.cancel(); timer = nil; return }
             last = CACurrentMediaTime()
@@ -241,13 +271,53 @@ struct AuraView: NSViewRepresentable {
             guard let s = style else { return }
             let now = CACurrentMediaTime(), dt = min(now - last, 0.1)
             last = now
-            clocks += SIMD4(s.fogRate, s.colorRate, s.danceRate, 1) * dt
+            hear(s, now, dt)
+            // Melody and loudness stir the mist
+            let stir = 1 + Double(listening) * (Double(music.z) * 1.6 + Double(music.x) * 0.8 - 0.35)
+            let jump = min(leap, dt * 0.4)
+            leap -= jump
+            clocks += SIMD4(s.fogRate * stir, s.colorRate, s.danceRate, 1) * dt
+            clocks.y += jump
             // Back to a whole number of turns: the shader counts in single precision
             if clocks.y > 1 { clocks.y -= 1 }
             if clocks.z >= 6 { clocks.z -= 6 }
             // With the movement switched off the dots finish their turn first
             if s.dance <= 0, clocks.z != clocks.z.rounded(.down) { clocks.z = min(clocks.z + dt / 6, clocks.z.rounded(.up)) }
             draw()
+        }
+
+        /// The music of this moment in the strengths the user has set
+        private func hear(_ s: AuraStyle, _ now: CFTimeInterval, _ dt: Double) {
+            stones.removeAll { now - $0.since > 2.6 }
+            guard let l = s.listen, let b = BeatFinder.shared.current(now) else {
+                listening = max(listening - Float(dt) * 2, 0)
+                music *= Float(exp(-dt / 0.2))
+                return
+            }
+            listening = min(listening + Float(dt) * 2, 1)
+            // 50 % is the measure, 100 % twice as much
+            func force(_ v: Double) -> Float { Float(l.all / 50 * v / 50) }
+            // In quiet passages less happens than in loud ones
+            let loud = 0.35 + 0.65 * b.energy
+            // Voice and guitar sound in the same range: it counts as voice while a line is being sung
+            music = SIMD4(min(b.bass * loud * force(l.bass), 1.3), min(b.hit * loud * force(l.hits), 1.2),
+                          min(b.mid * force(l.voice) * (Self.singing ? 1 : 0.25), 1.2), min(b.high * loud * force(l.high), 1.2))
+            if b.kicks != kicks {
+                kicks = b.kicks
+                if l.bass > 0, l.all > 0, stones.last.map({ now - $0.since > 0.42 }) ?? true {
+                    drop(now, min(0.8 * loud * force(l.bass), 1.3), CGPoint(x: .random(in: 0.12...0.88), y: .random(in: 0.2...0.95)))
+                }
+            }
+            if b.drops != drops {
+                drops = b.drops
+                // A sudden change: one big ring through everything, and other colours of the cover
+                if l.all > 0 { drop(now, min(2.2 * Float(l.all / 50), 3), CGPoint(x: 0.5, y: 0.55)); leap = 0.36 }
+            }
+        }
+
+        private func drop(_ now: CFTimeInterval, _ power: Float, _ at: CGPoint) {
+            stones.append((CGPoint(x: at.x * bounds.width, y: at.y * bounds.height), now, power))
+            if stones.count > 4 { stones.removeFirst() }
         }
 
         private func draw() {
@@ -257,8 +327,13 @@ struct AuraView: NSViewRepresentable {
             var u: [SIMD4<Float>] = [
                 SIMD4(Float(bounds.width), Float(bounds.height), Float(metal.contentsScale), Float(min(s.dots * 1.5, 100) / 100)),
                 SIMD4(Float(clocks.x), Float(clocks.y), Float(clocks.z), Float(clocks.w)),
-                SIMD4(Float(s.waves / 100), Float(s.pulse / 100), 0, 0),
+                SIMD4(Float(s.waves / 100), Float(s.pulse / 100), Float(s.amount / 100), listening),
+                music,
             ]
+            let now = CACurrentMediaTime()
+            for i in 0..<4 {
+                u.append(i < stones.count ? SIMD4(Float(stones[i].at.x), Float(stones[i].at.y), Float(now - stones[i].since), stones[i].power) : SIMD4(repeating: 0))
+            }
             for (a, b) in zip(oldRing, ring) { u.append(a + (b - a) * k) }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = target.texture
