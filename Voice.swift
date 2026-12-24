@@ -305,7 +305,7 @@ final class SpotifyAPI {
     static func sound(_ name: String) -> String {
         var s = (name.applyingTransform(.toLatin, reverse: false) ?? name)
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
-        for (a, b) in [("ph", "f"), ("ck", "k"), ("x", "ks"), ("c", "k"), ("q", "k"), ("w", "v"), ("y", "i"), ("j", "i"), ("ei", "ai")] {
+        for (a, b) in [("oo", "u"), ("ee", "i"), ("ph", "f"), ("ck", "k"), ("x", "ks"), ("c", "k"), ("q", "k"), ("w", "v"), ("y", "i"), ("j", "i"), ("ei", "ai")] {
             s = s.replacingOccurrences(of: a, with: b)
         }
         var out = ""
@@ -319,6 +319,24 @@ final class SpotifyAPI {
         guard !x.isEmpty, !y.isEmpty else { return false }
         let allowed = min(x.count, y.count) / 5
         guard abs(x.count - y.count) <= allowed else { return false }
+        return distance(x, y) <= allowed
+    }
+
+    // What Spotify puts first need not be what was asked for: "тул парабола" gave a Kazakh song before
+    // "Parabola" by Tool. So the answers are compared with the phrase by sound
+
+    private static func isCyrillic(_ s: String) -> Bool { s.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil }
+
+    /// Other spellings to search for: a Russian phrase in Latin letters, "тул" also as "tool"
+    static func spellings(_ query: String) -> [String] {
+        guard isCyrillic(query), let t = query.applyingTransform(.toLatin, reverse: false) else { return [] }
+        let latin = t.folding(options: .diacriticInsensitive, locale: nil).lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
+        let long = latin.replacingOccurrences(of: "u", with: "oo")
+        return long == latin ? [latin] : [long, latin]
+    }
+
+    private static func distance(_ x: [Character], _ y: [Character]) -> Int {
+        guard !x.isEmpty, !y.isEmpty else { return max(x.count, y.count) }
         var row = Array(0...y.count)
         for i in 1...x.count {
             var diag = row[0]
@@ -329,7 +347,56 @@ final class SpotifyAPI {
                 diag = up
             }
         }
-        return row[y.count] <= allowed
+        return row[y.count]
+    }
+
+    /// 0...1: how much of the phrase is found in the name, the artists and the album
+    static func fit(_ query: String, _ item: [String: Any]) -> Double {
+        let name = item["name"] as? String ?? ""
+        let artists = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
+        let lead = artists.first ?? ""
+        // The whole name, alone or with the artist: the more exact, the better ("Parabola", not "Parabol")
+        let asked = Array(sound(query))
+        var whole = 0.0
+        for n in [name, name + lead, lead + name] where sameName(n, query) {
+            let s = Array(sound(n))
+            whole = max(whole, 1 - Double(distance(asked, s)) / Double(max(asked.count, s.count)))
+        }
+        if whole > 0 { return whole }
+        func words(_ s: String) -> [[Character]] { norm(s).split(separator: " ").map { Array(sound(String($0))) }.filter { !$0.isEmpty } }
+        let album = (item["album"] as? [String: Any])?["name"] as? String ?? ""
+        let there: [[Character]] = words(name) + words(artists.joined(separator: " ")) + words(album)
+        var sum = 0.0, all = 0.0
+        for w in words(query) {
+            var best = 0.0
+            for h in there {
+                let longer = Double(max(w.count, h.count)), wrong = Double(distance(w, h))
+                best = max(best, 1 - wrong / longer)
+            }
+            all += Double(w.count)
+            if best >= 0.6 { sum += Double(w.count) * best }
+        }
+        return all > 0 ? 0.97 * sum / all : 0
+    }
+
+    /// The answer closest to the phrase, of equally close ones the first
+    static func closest(_ query: String, _ items: [[String: Any]]) -> (item: [String: Any], fit: Double)? {
+        var best: (item: [String: Any], fit: Double)?
+        for i in items where i["uri"] is String {
+            let f = fit(query, i)
+            if f > (best?.fit ?? -1) + 0.01 { best = (i, f) }
+        }
+        return best
+    }
+
+    /// When nothing sounds like the phrase: Spotify's first answer, unless it is plainly another song. It knows
+    /// Russian names of foreign artists, so a foreign one may be right, while a Cyrillic one would have matched
+    static func fallback(_ query: String, _ items: [[String: Any]]) -> [String: Any]? {
+        guard isCyrillic(query) else { return items.first { $0["uri"] is String } }
+        return items.first { i in
+            let names = [i["name"] as? String ?? ""] + ((i["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? [])
+            return i["uri"] is String && !names.contains(where: isCyrillic)
+        }
     }
 
     /// A bare name was said ("вруби Франк Синатра"): the artist, when it is really an artist's name and
@@ -363,7 +430,7 @@ final class SpotifyAPI {
             let bareName = kind == .track && own && !mine       // neither "песню" nor "артиста" was said
             self.get("/search", [URLQueryItem(name: "q", value: query),
                                  URLQueryItem(name: "type", value: bareName ? "artist,track" : type),
-                                 URLQueryItem(name: "limit", value: bareName ? "10" : "5")]) { json in
+                                 URLQueryItem(name: "limit", value: "10")]) { json in
                 func list(_ t: String) -> [[String: Any]] {
                     ((json?[t + "s"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
                 }
@@ -372,12 +439,27 @@ final class SpotifyAPI {
                     done(a["uri"] as? String, a["name"] as? String)
                     return
                 }
-                guard let best = items.first, let uri = best["uri"] as? String else { done(nil, nil); return }
-                var name = best["name"] as? String ?? query
-                if let artists = best["artists"] as? [[String: Any]], let a = artists.first?["name"] as? String {
-                    name += " — " + a
+                func play(_ best: [String: Any]?) {
+                    guard let best = best, let uri = best["uri"] as? String else { done(nil, nil); return }
+                    var name = best["name"] as? String ?? query
+                    if let artists = best["artists"] as? [[String: Any]], let a = artists.first?["name"] as? String {
+                        name += " — " + a
+                    }
+                    done(uri, name)
                 }
-                done(uri, name)
+                // Names of other people's playlists say little
+                if kind == .playlist { play(items.first); return }
+                func look(_ spellings: [String], _ known: [[String: Any]]) {
+                    let best = Self.closest(query, known)
+                    if let b = best, b.fit >= 0.85 || (spellings.isEmpty && b.fit >= 0.6) { play(b.item); return }
+                    guard let next = spellings.first else { play(Self.fallback(query, items)); return }
+                    self.get("/search", [URLQueryItem(name: "q", value: next), URLQueryItem(name: "type", value: type),
+                                         URLQueryItem(name: "limit", value: "10")]) { j in
+                        let more = ((j?[type + "s"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                        look(Array(spellings.dropFirst()), known + more)
+                    }
+                }
+                look(Self.spellings(query), items)
             }
         }
         // Playlists, "my …" and phrases without a kind: the user's own playlists win
