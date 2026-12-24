@@ -30,6 +30,7 @@ final class SongMap {
         heard = [UInt8](repeating: 0, count: k.isEmpty ? 0 : min(max(Int(duration) + 2, 0), 1800))
         known = store[k].flatMap { Data(base64Encoded: $0) }.map { [UInt8]($0) } ?? []
         BeatFinder.shared.taste = Taste()
+        BeatFinder.shared.newSong()
         if LyricsPrefs.shared.isListening { lookUpGenre(title, artist, k) }
     }
 

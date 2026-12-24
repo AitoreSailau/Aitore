@@ -164,6 +164,11 @@ final class Spectrum {
     /// waiting for the user's permission. On the main thread that froze the whole app.
     private let control = DispatchQueue(label: "aitore.spectrum.control", qos: .userInitiated)
     private var generation = 0
+    /// When the tap last gave anything but zeros
+    private let soundLock = NSLock()
+    private var soundAt: CFTimeInterval = 0, loudest: Float = 0
+    var silentFor: CFTimeInterval { soundLock.lock(); defer { soundLock.unlock() }; return CACurrentMediaTime() - soundAt }
+    private func heardSound() { soundLock.lock(); soundAt = CACurrentMediaTime(); soundLock.unlock() }
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
@@ -226,6 +231,7 @@ final class Spectrum {
     func start(_ bundles: [String]) {
         guard !running else { return }
         running = true
+        heardSound()
         self.bundles = bundles
         generation += 1
         let mine = generation
@@ -314,7 +320,7 @@ final class Spectrum {
     }
 
     private func process(_ input: UnsafePointer<AudioBufferList>) {
-        forBeat = BeatFinder.shared.wanted
+        forBeat = BeatFinder.shared.isWanted
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         guard let first = list.first, let data0 = first.mData else { return }
         if list.count == 1 {
@@ -337,6 +343,7 @@ final class Spectrum {
             }
         }
         let now = CACurrentMediaTime()
+        if loudest > 0 { heardSound(); loudest = 0 }
         if forBeat { BeatFinder.shared.analyse(rate: sampleRate, now: now) }
         guard now - lastFFT >= 1.0 / 24 else { return }
         lastFFT = now
@@ -346,6 +353,7 @@ final class Spectrum {
 
     @inline(__always) private func push(_ s: Float) {
         ring[ringPos] = s
+        loudest = max(loudest, abs(s))
         if forBeat { BeatFinder.shared.push(s) }
         ringPos = (ringPos + 1) & (n - 1)
     }
@@ -425,6 +433,7 @@ final class IslandModel: ObservableObject {
     private let spectrum = Spectrum()
     private var fakeTimer: Timer?
     private var retryTimer: Timer?
+    private var watchTimer: Timer?, patience = 4.0
     private var lastNonSilent = Date()
     private var startedAt = Date()
     var active = false { didSet { update() } }
@@ -442,6 +451,26 @@ final class IslandModel: ObservableObject {
             self?.retryTimer?.invalidate()
             self?.retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) { [weak self] _ in self?.update() }
         }
+    }
+
+    /// A player that opens a new output for a song leaves the tap on the old one, and it gives only zeros
+    /// from then on, as it does after the headphones changed. Then it is made anew; ever more rarely, since
+    /// without the permission to listen there are only zeros too
+    private func watch() {
+        guard spectrum.running, spotify.playing else { watchTimer?.invalidate(); watchTimer = nil; patience = 4; return }
+        guard watchTimer == nil else { return }
+        let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self = self, self.spectrum.running else { return }
+            let silent = self.spectrum.silentFor
+            if silent < 2 { self.patience = 4 }
+            guard self.spotify.playing, silent > self.patience else { return }
+            self.patience = min(self.patience * 2, 120)
+            self.spectrum.stop()
+            self.update()
+        }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        watchTimer = t
     }
 
     private func updateDress() {
@@ -492,6 +521,7 @@ final class IslandModel: ObservableObject {
             fakeTimer?.invalidate(); fakeTimer = nil
             send([Float](repeating: 0, count: Spectrum.bands))
         }
+        watch()
     }
 
     private func fakeStep() {

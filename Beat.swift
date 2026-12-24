@@ -43,15 +43,27 @@ final class BeatFinder {
     static let shared = BeatFinder()
     private let lock = NSLock()
     private var beat = Beat(), stamp = 0.0
-    private var nextTaste = Taste()
+    private var nextTaste = Taste(), songBegan = false
 
     /// Whether anybody wants to know; the analyser runs for the background even with the equalizer off
-    var wanted = false { didSet { if wanted != oldValue { onWant?() } } }
+    var wanted: Bool { !askers.isEmpty }
+    /// Several windows may show the background, the preview of the themes for one: each speaks for itself
+    private var askers = Set<ObjectIdentifier>()
+    func want(_ on: Bool, by id: ObjectIdentifier) {
+        let before = wanted
+        lock.lock(); if on { askers.insert(id) } else { askers.remove(id) }; lock.unlock()
+        if wanted != before { onWant?() }
+    }
+    /// For the audio thread
+    var isWanted: Bool { lock.lock(); defer { lock.unlock() }; return !askers.isEmpty }
     var onWant: (() -> Void)?
     var taste: Taste {
         get { lock.lock(); defer { lock.unlock() }; return nextTaste }
         set { lock.lock(); nextTaste = newValue; lock.unlock() }
     }
+
+    /// Another song: what was loud in the last one is no measure for it
+    func newSong() { lock.lock(); songBegan = true; lock.unlock() }
 
     /// nil when there has been no sound for a while
     func current(_ now: Double) -> Beat? {
@@ -65,7 +77,7 @@ final class BeatFinder {
     private var window = [Float](repeating: 0, count: 4096), frame = [Float](repeating: 0, count: 4096)
     private var re = [Float](repeating: 0, count: 2048), im = [Float](repeating: 0, count: 2048), mags = [Float](repeating: 0, count: 2048)
     private var last = 0.0
-    private var top: [Float] = [0, 0, 0, 0], bandTop: Float = 0
+    private var top: [Float] = [0, 0, 0, 0], bandTop: Float = -200, settling: Float = 0
     private var before = [Float](repeating: 0, count: 64), fluxMean: Float = 0
     private var pitch: Float = -1, slowNoise: Float = 0
     /// Three steps to a semitone, MIDI 40...96
@@ -100,8 +112,12 @@ final class BeatFinder {
             for b in work.spectrum.indices { work.spectrum[b] = ease(work.spectrum[b], 0, 0.1, 0.35) }
             publish(now); return
         }
+        // In the first seconds of a song the measures of loudness fall to its own quickly
+        lock.lock(); if songBegan { songBegan = false; settling = 3 }; lock.unlock()
+        settling = max(settling - dt, 0)
+        let fade = expf(-dt / (settling > 0 ? 0.7 : 12))
         /// Against the loudest of the last seconds
-        func share(_ k: Int, _ v: Float) -> Float { top[k] = max(v, top[k] * expf(-dt / 12)); return top[k] > 0 ? v / top[k] : 0 }
+        func share(_ k: Int, _ v: Float) -> Float { top[k] = max(v, top[k] * fade); return top[k] > 0 ? v / top[k] : 0 }
 
         // Spectrum in even steps for the ear, 55 Hz...9 kHz, tilted: music has much less energy up high
         var bands = [Float](repeating: 0, count: Beat.bands), flux: Float = 0
@@ -114,7 +130,7 @@ final class BeatFinder {
             if b > 8 { flux += max(v - before[b] - 1.5, 0) }
             before[b] = v
         }
-        bandTop = max(bands.max()!, bandTop - dt * 2.2)
+        bandTop = max(bands.max()!, bandTop - dt * (settling > 0 ? 14 : 2.2))
         for b in 0..<Beat.bands { work.spectrum[b] = ease(work.spectrum[b], powf(min(max((bands[b] - bandTop + 34) / 34, 0), 1), 1.5), 0.05, 0.22) }
 
         // The lead: overtones of each possible note added up. Root and compression keep one loud tone from

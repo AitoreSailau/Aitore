@@ -334,7 +334,7 @@ struct AuraView: NSViewRepresentable {
             layer?.addSublayer(metal)
         }
         required init?(coder: NSCoder) { fatalError() }
-        deinit { timer?.cancel(); if let o = observer { NotificationCenter.default.removeObserver(o) } }
+        deinit { timer?.cancel(); BeatFinder.shared.want(false, by: ObjectIdentifier(self)); if let o = observer { NotificationCenter.default.removeObserver(o) } }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
@@ -372,7 +372,7 @@ struct AuraView: NSViewRepresentable {
         /// Draws only while there is something to see
         private func run() {
             let on = style?.playing == true && window?.occlusionState.contains(.visible) == true && shader != nil
-            BeatFinder.shared.wanted = on && (style?.listen != nil || style?.needsMusic == true)
+            BeatFinder.shared.want(on && (style?.listen != nil || style?.needsMusic == true), by: ObjectIdentifier(self))
             guard on != (timer != nil) else { return }
             guard on else { timer?.cancel(); timer = nil; return }
             last = CACurrentMediaTime()
