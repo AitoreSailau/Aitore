@@ -33,7 +33,7 @@ All settings: **Aitore icon → Settings…** Sections are on the left, and most
 | System Audio Recording | an equalizer that follows the real sound (macOS 14.2 and later) |
 | Microphone and Speech Recognition | voice commands |
 
-After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated; switch it off in the Aitore menu.
+After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated; switch it off in the Aitore menu. “Open at login” is there too, and under Language (macOS 13 or later).
 
 ## Island
 

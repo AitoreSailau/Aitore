@@ -934,9 +934,12 @@ final class SettingsWindow {
             NotificationCenter.default.post(name: SettingsWindow.languageChanged, object: nil)
             DispatchQueue.main.async { self?.rebuild() }       // not while this popup's action is running
         }
+        // Read from the system: it can be changed in its own settings too
+        let startup: [NSView] = Startup.supported ? [checkbox(tr("Открывать при входе в систему"), Startup.isOn) { Startup.set($0) }] : []
         let languagePage = page([
             labelRow(tr("Язык приложения"), lang),
             note(tr("Голосовые команды тоже распознаются на выбранном языке.")),
+        ] + startup + [
             note(tr("Версия %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")),
         ])
 
@@ -1051,6 +1054,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         startTap()
         refreshKeysItem()
+        // Not on top of macOS asking for access to the keyboard: the app starts anew after that
+        if tapRef != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Startup.askOnce() } }
+        Startup.onChange = { [weak self] in self?.startupItem?.state = Startup.isOn ? .on : .off }
         if tapRef == nil {
             CGRequestListenEventAccess()
             retryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
@@ -1063,6 +1069,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
+
+    private var startupItem: NSMenuItem?
 
     /// Again when the language changes
     private func buildMenu() {
@@ -1117,6 +1125,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notices.target = self
         notices.state = UpdateNotices.shared.enabled ? .on : .off
         menu.addItem(notices)
+        if Startup.supported {
+            let login = NSMenuItem(title: tr("Открывать при входе в систему"), action: #selector(toggleStartup), keyEquivalent: "")
+            login.target = self
+            login.state = Startup.isOn ? .on : .off
+            menu.addItem(login)
+            startupItem = login
+        }
         refreshUpdateItem()
 
         menu.addItem(.separator())
@@ -1145,6 +1160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshBacklightItem()
+        startupItem?.state = Startup.isOn ? .on : .off
     }
 
     @objc private func openInputMonitoring() {
@@ -1184,6 +1200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         autoUpdate.toggle()
         autoUpdateItem.state = autoUpdate ? .on : .off
     }
+
+    @objc private func toggleStartup() { Startup.set(!Startup.isOn) }
 
     @objc private func toggleNotices(_ item: NSMenuItem) {
         UpdateNotices.shared.enabled.toggle()
