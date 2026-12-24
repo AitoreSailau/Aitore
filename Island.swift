@@ -189,6 +189,8 @@ final class Spectrum {
     private var lastFFT: CFTimeInterval = 0
     /// The background of the lyrics listens too, with an analysis of its own
     private var forBeat = false
+    /// For the times of the lyrics
+    private var forTimes = false, block: [Float] = []
     /// Copied from the setting on the main thread; read on `queue`
     var smoothness = eqSmoothness
 
@@ -321,6 +323,8 @@ final class Spectrum {
 
     private func process(_ input: UnsafePointer<AudioBufferList>) {
         forBeat = BeatFinder.shared.isWanted
+        forTimes = Timekeeper.shared.isWanted
+        block.removeAll(keepingCapacity: true)
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         guard let first = list.first, let data0 = first.mData else { return }
         if list.count == 1 {
@@ -345,6 +349,7 @@ final class Spectrum {
         let now = CACurrentMediaTime()
         if loudest > 0 { heardSound(); loudest = 0 }
         if forBeat { BeatFinder.shared.analyse(rate: sampleRate, now: now) }
+        if forTimes { Timekeeper.shared.hear(block, rate: Double(sampleRate), at: now) }
         guard now - lastFFT >= 1.0 / 24 else { return }
         lastFFT = now
         transform()
@@ -355,6 +360,7 @@ final class Spectrum {
         ring[ringPos] = s
         loudest = max(loudest, abs(s))
         if forBeat { BeatFinder.shared.push(s) }
+        if forTimes { block.append(s) }
         ringPos = (ringPos + 1) & (n - 1)
     }
 
@@ -446,6 +452,7 @@ final class IslandModel: ObservableObject {
             .store(in: &bag)
         spectrum.onLevels = { [weak self] l in self?.receive(l) }
         BeatFinder.shared.onWant = { [weak self] in self?.update() }
+        Timekeeper.shared.onChange = { [weak self] in self?.update() }
         // Players open their audio output a moment after they start playing
         spectrum.onFail = { [weak self] in
             self?.retryTimer?.invalidate()
@@ -497,7 +504,7 @@ final class IslandModel: ObservableObject {
     /// on pause, with the player closed or with the island hidden nothing runs at all
     func update() {
         spectrum.smoothness = eqSmoothness
-        let forMist = spotify.playing && BeatFinder.shared.wanted
+        let forMist = spotify.playing && (BeatFinder.shared.wanted || Timekeeper.shared.isWanted)
         let want = active && spotify.playing && eqMode != .off || forMist
         let bundles = spotify.source.audioBundles
         if spectrum.running, spectrum.bundles != bundles { spectrum.stop() }       // another app took over

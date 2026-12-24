@@ -335,7 +335,7 @@ final class SpotifyAPI {
         return long == latin ? [latin] : [long, latin]
     }
 
-    private static func distance(_ x: [Character], _ y: [Character]) -> Int {
+    static func distance(_ x: [Character], _ y: [Character]) -> Int {
         guard !x.isEmpty, !y.isEmpty else { return max(x.count, y.count) }
         var row = Array(0...y.count)
         for i in 1...x.count {

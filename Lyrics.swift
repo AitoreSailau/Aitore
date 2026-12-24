@@ -89,7 +89,7 @@ final class Lyrics: ObservableObject {
         task?.cancel()
         current = -1; plainOnly = false
         guard !title.isEmpty else { lines = []; state = .idle; return }
-        if let c = cache[k] { lines = c.0; synced = c.1; state = c.0.isEmpty ? .notFound : .ready; return }
+        if let c = cache[k] { lines = c.0; synced = c.1; state = c.0.isEmpty ? .notFound : .ready; listen(title, artist, duration); return }
         lines = []; state = .loading
 
         var q = URLComponents(string: "https://lrclib.net/api/get")!
@@ -99,12 +99,12 @@ final class Lyrics: ObservableObject {
             URLQueryItem(name: "album_name", value: album),
             URLQueryItem(name: "duration", value: String(Int(duration.rounded()))),
         ]
-        fetch(q.url!, key: k, duration: duration) { [weak self] found in
+        fetch(q.url!, key: k, title: title, artist: artist, duration: duration) { [weak self] found in
             guard let self = self, !found, self.key == k else { return }
             // No exact match (other album or length): search by title and artist
             var s = URLComponents(string: "https://lrclib.net/api/search")!
             s.queryItems = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
-            self.fetch(s.url!, key: k, duration: duration) { [weak self] found in
+            self.fetch(s.url!, key: k, title: title, artist: artist, duration: duration) { [weak self] found in
                 guard let self = self, !found, self.key == k else { return }
                 self.cache[k] = ([], false)
                 self.state = .notFound
@@ -112,11 +112,27 @@ final class Lyrics: ObservableObject {
         }
     }
 
+    /// Without times: they are made while the song plays
+    private func listen(_ title: String, _ artist: String, _ duration: Double) {
+        guard !lines.isEmpty else { return }
+        if made == nil {
+            made = NotificationCenter.default.addObserver(forName: Timekeeper.made, object: nil, queue: .main) { [weak self] n in
+                guard let self = self, let k = n.object as? String, let own = Timekeeper.saved(k).map(Lyrics.parse), !own.isEmpty else { return }
+                self.cache[k] = (own, true)
+                guard self.key == k else { return }
+                self.lines = own; self.synced = true; self.state = .idle; self.state = .ready
+            }
+        }
+        Timekeeper.shared.song(title: title, artist: artist, duration: duration, lines: lines.map { $0.text }, times: synced ? lines.map { $0.time } : nil)
+    }
+    private var made: NSObjectProtocol?
+    deinit { made.map(NotificationCenter.default.removeObserver) }
+
     /// The lines, if they are of this song: they are loaded only while the window is open
     func lines(title: String, artist: String) -> [Line] { key == "\(artist)\u{1}\(title)" ? lines : [] }
 
     /// `done(true)` when lyrics were found and shown
-    private func fetch(_ url: URL, key k: String, duration: Double, done: @escaping (Bool) -> Void) {
+    private func fetch(_ url: URL, key k: String, title: String, artist: String, duration: Double, done: @escaping (Bool) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 10)
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         req.setValue("Aitore/\(v)", forHTTPHeaderField: "User-Agent")
@@ -134,12 +150,17 @@ final class Lyrics: ObservableObject {
                 } else {
                     if json is [String: Any], !self.plainOnly { self.plainOnly = true; done(false); return }
                     guard let plain = items.lazy.compactMap({ $0["plainLyrics"] as? String }).first(where: { !$0.isEmpty }) else { done(false); return }
-                    self.lines = plain.components(separatedBy: "\n").enumerated().map { Line(id: $0, time: -1, text: $1) }
-                    self.synced = false
+                    if let own = Timekeeper.saved(k).map(Lyrics.parse), !own.isEmpty {
+                        self.lines = own; self.synced = true
+                    } else {
+                        self.lines = plain.components(separatedBy: "\n").enumerated().map { Line(id: $0, time: -1, text: $1.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                        self.synced = false
+                    }
                 }
                 if self.cache.count > 40 { self.cache.removeAll() }
                 self.cache[k] = (self.lines, self.synced)
                 self.state = self.lines.isEmpty ? .notFound : .ready
+                self.listen(title, artist, duration)
                 done(!self.lines.isEmpty)
             }
         }
@@ -330,6 +351,7 @@ struct LyricsView: View {
         switch lyrics.state {
         case .ready:
             lines(theme)
+            if !lyrics.synced { TimesNote() }
         case .loading:
             message(tr("Ищу текст…"))
         case .notFound:
@@ -367,6 +389,22 @@ struct LyricsView: View {
     }
 }
 
+/// Under lyrics without times: how far the listening is
+private struct TimesNote: View {
+    @ObservedObject var times = Timekeeper.shared
+    var body: some View {
+        Group {
+            switch times.state {
+            case .listening(let part): Text(tr("Слушаю песню, чтобы расставить строки · %@ %", "\(part)"))
+            case .working: Text(tr("Расставляю строки…"))
+            case .failed: Text(tr("Слова в песне не разобрать, строки остались без времени"))
+            case .idle: EmptyView()
+            }
+        }
+        .font(.system(size: 11)).foregroundColor(.white.opacity(0.55)).lineLimit(2).padding(.horizontal, 16).padding(.bottom, 10)
+    }
+}
+
 // MARK: Lyrics window
 
 final class LyricsWindow: NSObject, NSWindowDelegate {
@@ -389,6 +427,9 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
         LyricsPrefs.shared.$opacity.receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async { self?.panel?.hasShadow = !LyricsPrefs.shared.textOnly }
         }.store(in: &bag)
+        Timekeeper.shared.now = { [weak spotify] in
+            spotify.map { Timekeeper.Now(title: $0.title, artist: $0.artist, position: $0.currentPosition, duration: $0.duration, playing: $0.playing) }
+        }
         SongMap.shared.position = { [weak spotify] in spotify?.currentPosition ?? 0 }
         lyrics.$state.receive(on: DispatchQueue.main).sink { [weak self] _ in
             DispatchQueue.main.async {

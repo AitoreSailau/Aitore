@@ -826,6 +826,8 @@ final class SettingsWindow {
                 header(tr("Караоке")),
                 labelRow(tr("Сдвиг строк"), slider(-3000, 3000, lp.offsetMs, unit: tr(" мс")) { lp.offsetMs = $0; applyLyrics() }),
                 checkbox(tr("Подстраивать строки под голос (пробно)"), lp.toVoice) { lp.toVoice = $0 },
+                checkbox(tr("Самому расставлять время строк (пробно)"), Timekeeper.isOn) { Timekeeper.isOn = $0 },
+                note(tr("Если у текста нет времени строк, Aitore один раз слушает песню и расставляет его сам.\nВсё делается на Mac, звук не сохраняется. Нужна macOS 26.")),
                 note(tr("Если строки загораются поздно, двигайте вправо, если рано — влево.\nНажмите на строку, чтобы перемотать песню к ней.")),
             ]),
             resetLyrics,
