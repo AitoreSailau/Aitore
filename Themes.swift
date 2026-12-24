@@ -81,6 +81,9 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
     var backgroundColor = ""
     var face = Face.rounded
 
+    /// Which words of the built-in theme it has been given: words the user has removed don't come back
+    var wordsVersion = 0
+
     init() {}
 
     init(id: String, name: String, keywords: [String], particles: [String], amount: Double, speed: Double, size: Double, decorations: [Decoration]) {
@@ -102,6 +105,11 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
         get(.textColor, \.textColor); get(.glowColor, \.glowColor); get(.backgroundColor, \.backgroundColor); get(.face, \.face)
         get(.textSnow, \.textSnow); get(.textSnowAmount, \.textSnowAmount); get(.groundSnow, \.groundSnow)
         get(.letterHat, \.letterHat); get(.letterHatAmount, \.letterHatAmount); get(.onIsland, \.onIsland)
+        get(.wordsVersion, \.wordsVersion)
+        if id == Self.newYearID, !c.contains(.wordsVersion) {
+            keywords += Self.laterWords.filter { !keywords.contains($0) }
+            wordsVersion = 2
+        }
         // The first New Year theme had only flakes, and many of them
         if id == Self.newYearID, !c.contains(.textSnow), amount == 70 { amount = Self.newYear.amount }
     }
@@ -112,14 +120,21 @@ struct LyricsTheme: Codable, Identifiable, Equatable {
         id: newYearID, name: "Новый год",
         keywords: ["новый год", "нового года", "новым годом", "новогодн", "рождеств", "дед мороз", "елочк", "снегуроч",
                    "три белых коня", "если снежинка", "christmas", "xmas", "new year", "santa", "jingle bell", "let it snow",
-                   "feliz navidad", "silent night", "carol of the bells", "winter wonderland", "mistletoe", "rudolph"],
+                   "feliz navidad", "silent night", "carol of the bells", "winter wonderland", "mistletoe", "rudolph"] + laterWords,
         particles: ["*", "*", "❄️"], amount: 25, speed: 25, size: 12,
         decorations: [Decoration(emoji: "🎄", corner: .bottomRight, size: 64), Decoration(emoji: "🎁", corner: .bottomLeft, size: 34)])
         t.textSnow = .top
         t.groundSnow = 30
         t.letterHat = santa
+        t.wordsVersion = 2
         return t
     }()
+    /// Songs of the season that name neither the feast nor Santa. Whole phrases where a single word is also
+    /// a band or a singer: Sleigh Bells, Noel Gallagher
+    private static let laterWords = ["sleigh ride", "christmastime", "reindeer", "snowman", "frosty the", "auld lang syne", "o holy night", "oh holy night",
+        "drummer boy", "deck the halls", "first noel", "joyeux noel", "petit papa noel", "holly jolly", "happy holiday", "baby, it's cold outside", "baby it's cold outside",
+        "chestnuts roasting", "come all ye faithful", "herald angels", "god rest ye merry", "nutcracker", "stille nacht", "weihnachten",
+        "новом году", "новому году", "щелкунчик", "снеговик", "кабы не было зимы"]
 
     // MARK: Matching
 

@@ -743,6 +743,49 @@ enum Headphones {
     }
 }
 
+/// Listens to one given microphone and nothing else. AVAudioEngine always opens the default one first, even
+/// when it is told to use another, and Bluetooth headphones fall silent for a second or two from that
+final class DirectMicrophone {
+    private let device: AudioObjectID, queue = DispatchQueue(label: "aitore.microphone", qos: .userInitiated)
+    private var proc: AudioDeviceIOProcID?
+    private var pending: [Float] = []          // touched only on `queue`
+
+    init(_ device: AudioObjectID) { self.device = device }
+    deinit { stop() }
+
+    /// `heard` gets one channel, 1024 samples at a time, on a thread of its own
+    func start(_ heard: @escaping (AVAudioPCMBuffer) -> Void) -> Bool {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamFormat, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var f = AudioStreamBasicDescription(), size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioObjectGetPropertyData(device, &a, 0, nil, &size, &f) == noErr, f.mSampleRate > 0,
+              f.mFormatFlags & kAudioFormatFlagIsFloat != 0, f.mBitsPerChannel == 32,
+              let mono = AVAudioFormat(standardFormatWithSampleRate: f.mSampleRate, channels: 1) else { return false }
+        let made = AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { [weak self] _, input, _, _, _ in
+            guard let self = self, let b = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)).first, let data = b.mData else { return }
+            let step = max(Int(b.mNumberChannels), 1), p = data.assumingMemoryBound(to: Float.self)
+            for i in stride(from: 0, to: Int(b.mDataByteSize) / 4, by: step) { self.pending.append(p[i]) }
+            while self.pending.count >= 1024 {
+                guard let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1024), let to = out.floatChannelData?[0] else { return }
+                for i in 0..<1024 { to[i] = self.pending[i] }
+                out.frameLength = 1024
+                self.pending.removeFirst(1024)
+                heard(out)
+            }
+        }
+        guard made == noErr, let p = proc else { return false }
+        if AudioDeviceStart(device, p) == noErr { return true }
+        stop()
+        return false
+    }
+
+    func stop() {
+        guard let p = proc else { return }
+        AudioDeviceStop(device, p)
+        AudioDeviceDestroyIOProcID(device, p)
+        proc = nil
+    }
+}
+
 // MARK: Speech
 
 final class VoiceAssistant: ObservableObject {
@@ -751,7 +794,9 @@ final class VoiceAssistant: ObservableObject {
     @Published private(set) var status = ""      // shown in the island for a moment after a command
 
     private let spotify: Player
-    private var engine = AVAudioEngine()
+    /// One of the two is in use while listening
+    private var engine: AVAudioEngine?
+    private var direct: DirectMicrophone?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var silenceTimer: Timer?      // polls the end-of-phrase conditions
@@ -823,23 +868,27 @@ final class VoiceAssistant: ObservableObject {
         lastLoud = Date(); lastPartial = Date(); startedAt = Date()
         finishing = false
 
-        // A fresh engine each time: an old one remembers the format of the previous microphone, and a tap
-        // with a format that no longer fits (headphones connected since) crashes the app
-        engine = AVAudioEngine()
-        let input = engine.inputNode
-        if var mic = Headphones.betterMicrophone, let unit = input.audioUnit {
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &mic, UInt32(MemoryLayout<AudioObjectID>.size))
+        if let mic = Headphones.betterMicrophone {
+            let d = DirectMicrophone(mic)
+            if d.start({ [weak self, weak req] buf in req?.append(buf); self?.measure(buf) }) { direct = d }
         }
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            spotify.duck(false); show(tr("Микрофон не найден")); request = nil; return
+        if direct == nil {
+            // A fresh engine each time: an old one remembers the format of the previous microphone, and a tap
+            // with a format that no longer fits (headphones connected since) crashes the app
+            let engine = AVAudioEngine()
+            self.engine = engine
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                self.engine = nil; spotify.duck(false); show(tr("Микрофон не найден")); request = nil; return
+            }
+            input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self, weak req] buf, _ in
+                req?.append(buf)
+                self?.measure(buf)
+            }
+            engine.prepare()
+            do { try engine.start() } catch { show(tr("Микрофон не запускается")); cleanup(); return }
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self, weak req] buf, _ in
-            req?.append(buf)
-            self?.measure(buf)
-        }
-        engine.prepare()
-        do { try engine.start() } catch { show(tr("Микрофон не запускается")); cleanup(); return }
         transcript = ""
         status = ""
         listening = true
@@ -904,11 +953,19 @@ final class VoiceAssistant: ObservableObject {
         if (quietVoice && quietText > 0.7) || quietText > 2.2 { finish() }
     }
 
+    private func closeMicrophone() {
+        direct?.stop(); direct = nil
+        if let e = engine {
+            if e.isRunning { e.stop() }
+            e.inputNode.removeTap(onBus: 0)
+            engine = nil
+        }
+    }
+
     private func cleanup() {
         silenceTimer?.invalidate(); maxTimer?.invalidate()
         spotify.duck(false)
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        closeMicrophone()
         request?.endAudio()
         task?.cancel()
         request = nil; task = nil
@@ -922,8 +979,7 @@ final class VoiceAssistant: ObservableObject {
         if !finishing, task != nil, !transcript.isEmpty {
             // Close the mic and give the recognizer a moment for its final, more accurate text
             finishing = true
-            if engine.isRunning { engine.stop() }
-            engine.inputNode.removeTap(onBus: 0)
+            closeMicrophone()
             request?.endAudio()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.finish() }
             return
