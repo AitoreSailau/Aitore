@@ -695,6 +695,54 @@ final class ClaudeBrain {
     }
 }
 
+// MARK: Headphones
+
+/// In headphones the microphone doesn't hear the music, so it needn't be turned down. And opening the
+/// microphone of Bluetooth headphones turns them into a phone headset with muffled sound: the Mac's own
+/// microphone is used instead
+enum Headphones {
+    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static func transport(_ d: AudioObjectID) -> UInt32 { audioProp(d, kAudioDevicePropertyTransportType, UInt32(0)) ?? 0 }
+    private static func isBluetooth(_ d: AudioObjectID) -> Bool { [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(transport(d)) }
+
+    private static func devices() -> [AudioObjectID] {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        return AudioObjectGetPropertyData(system, &a, 0, nil, &size, &ids) == noErr ? ids : []
+    }
+    private static func hasInput(_ d: AudioObjectID) -> Bool {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(d, &a, 0, nil, &size) == noErr && size > 0
+    }
+
+    /// Does the sound go to headphones: by wire, or Bluetooth with a microphone, which a plain speaker lacks
+    static var inUse: Bool {
+        guard let out = audioProp(system, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), out != 0 else { return false }
+        if transport(out) == kAudioDeviceTransportTypeBuiltIn {
+            var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+            var source: UInt32 = 0, size = UInt32(4)
+            return AudioObjectGetPropertyData(out, &a, 0, nil, &size, &source) == noErr && source == 0x6864_706E       // 'hdpn'
+        }
+        guard isBluetooth(out) else { return false }
+        // Playback and microphone are two devices with one address: "38-C4-…:output" and "38-C4-…:input"
+        let address = (audioString(out, kAudioDevicePropertyDeviceUID) ?? "").components(separatedBy: ":")[0]
+        return devices().contains { hasInput($0) && (audioString($0, kAudioDevicePropertyDeviceUID) ?? "").components(separatedBy: ":")[0] == address }
+    }
+
+    /// The Mac's own microphone, when the chosen one belongs to Bluetooth headphones; nil: leave it as it is.
+    /// With the lid closed the Mac's microphone is switched off
+    static var betterMicrophone: AudioObjectID? {
+        guard let mic = audioProp(system, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0)), isBluetooth(mic) else { return nil }
+        let lidOpen = NSScreen.screens.contains { s in
+            (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false
+        }
+        return lidOpen ? devices().first { transport($0) == kAudioDeviceTransportTypeBuiltIn && hasInput($0) } : nil
+    }
+}
+
 // MARK: Speech
 
 final class VoiceAssistant: ObservableObject {
@@ -770,7 +818,7 @@ final class VoiceAssistant: ObservableObject {
         request = req
 
         Self.sound("Tink")                                   // started listening (before the mic opens, so it isn't heard)
-        spotify.duck(true)
+        if !Headphones.inUse { spotify.duck(true) }
         levelLock.lock(); noiseFloor = 0; levelSamples = 0; levelLock.unlock()
         lastLoud = Date(); lastPartial = Date(); startedAt = Date()
         finishing = false
@@ -779,6 +827,9 @@ final class VoiceAssistant: ObservableObject {
         // with a format that no longer fits (headphones connected since) crashes the app
         engine = AVAudioEngine()
         let input = engine.inputNode
+        if var mic = Headphones.betterMicrophone, let unit = input.audioUnit {
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &mic, UInt32(MemoryLayout<AudioObjectID>.size))
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             spotify.duck(false); show(tr("Микрофон не найден")); request = nil; return

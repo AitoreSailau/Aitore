@@ -133,7 +133,7 @@ final class IslandPrefs: ObservableObject {
 
 // MARK: Spectrum of the player's audio (Core Audio process tap, macOS 14.2+)
 
-private func audioProp<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ initial: T) -> T? {
+func audioProp<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ initial: T) -> T? {
     var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
                                           mElement: kAudioObjectPropertyElementMain)
     var size = UInt32(MemoryLayout<T>.size)
@@ -141,7 +141,7 @@ private func audioProp<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelect
     return AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &value) == noErr ? value : nil
 }
 
-private func audioString(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {
+func audioString(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {
     var addr = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
                                           mElement: kAudioObjectPropertyElementMain)
     var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
