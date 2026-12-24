@@ -982,6 +982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var inputMonitoringItem: NSMenuItem!
     private var backlightItem: NSMenuItem!
     private var updateItem: NSMenuItem!
+    private var installItem: NSMenuItem!
     private var autoUpdateItem: NSMenuItem!
     private var zoomMonitor: Any?
     private var updateTimer: Timer?
@@ -1074,71 +1075,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Again when the language changes
     private func buildMenu() {
+        func add(_ to: NSMenu, _ title: String, _ symbol: String?, _ action: Selector? = nil, key: String = "", on: Bool = false) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.target = self
+            i.isEnabled = action != nil
+            i.state = on ? .on : .off
+            // macOS draws symbols of its own next to some items: with one for each the titles stay in line
+            i.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            to.addItem(i)
+            return i
+        }
+        func submenu(_ title: String, _ symbol: String) -> NSMenu {
+            let sub = NSMenu(), i = add(menu, title, symbol)
+            sub.autoenablesItems = false
+            i.isEnabled = true
+            i.submenu = sub
+            return sub
+        }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        enabledItem = NSMenuItem(title: tr("Вибрация включена"), action: #selector(toggleEnabled), keyEquivalent: "")
-        enabledItem.target = self
-        enabledItem.state = appEnabled ? .on : .off
-        menu.addItem(enabledItem)
-
-        let s = NSMenuItem(title: tr("Настройки…"), action: #selector(openSettings), keyEquivalent: ",")
-        s.target = self
-        menu.addItem(s)
+        // What the user has to do something about comes first and only while it is so
+        if Bundle.main.bundlePath.contains("/AppTranslocation/") {
+            _ = add(menu, tr("Запущено из «Загрузок» — перенесите в «Программы»"), "exclamationmark.triangle")
+        }
+        inputMonitoringItem = add(menu, tr("Дать доступ к клавишам…"), "exclamationmark.triangle", #selector(openInputMonitoring))
+        installItem = add(menu, "", "arrow.down.circle", #selector(updateAction))
+        enabledItem = add(menu, tr("Вибрация"), "hand.tap", #selector(toggleEnabled), on: appEnabled)
+        startupItem = Startup.supported ? add(menu, tr("Открывать при входе"), "power", #selector(toggleStartup), on: Startup.isOn) : nil
+        _ = add(menu, tr("Настройки…"), "gearshape", #selector(openSettings), key: ",")
 
         menu.addItem(.separator())
-        if Bundle.main.bundlePath.contains("/AppTranslocation/") {
-            let w = NSMenuItem(title: tr("⚠︎ Запущено из «Загрузок» — перенесите в «Программы»"), action: nil, keyEquivalent: "")
-            w.isEnabled = false
-            menu.addItem(w)
-        }
-        keysItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        keysItem.isEnabled = false
-        menu.addItem(keysItem)
-        inputMonitoringItem = NSMenuItem(title: tr("Открыть настройки Input Monitoring…"), action: #selector(openInputMonitoring), keyEquivalent: "")
-        inputMonitoringItem.target = self
-        menu.addItem(inputMonitoringItem)
-        let info = [
-            haptics.hasPrivateActuator ? tr("Вибрация: прямой доступ к трекпаду")
-                                       : tr("Вибрация: fallback (только при касании трекпада)"),
-            haptics.hasTouchDetection ? tr("Касание трекпада: определяется") : tr("Касание трекпада: недоступно")
-        ]
-        for t in info {
-            let i = NSMenuItem(title: t, action: nil, keyEquivalent: "")
-            i.isEnabled = false
-            menu.addItem(i)
-        }
-        backlightItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        backlightItem.isEnabled = false
-        menu.addItem(backlightItem)
+        let updates = submenu(tr("Обновления"), "arrow.triangle.2.circlepath")
+        updateItem = add(updates, "", nil, #selector(updateAction))
+        updates.addItem(.separator())
+        autoUpdateItem = add(updates, tr("Обновлять автоматически"), nil, #selector(toggleAutoUpdate), on: autoUpdate)
+        _ = add(updates, tr("Уведомлять об обновлениях"), nil, #selector(toggleNotices), on: UpdateNotices.shared.enabled)
+        refreshUpdateItem()
+
+        let state = submenu(tr("Состояние"), "info.circle")
+        keysItem = add(state, "", nil)
+        _ = add(state, haptics.hasPrivateActuator ? tr("Вибрация: прямой доступ к трекпаду") : tr("Вибрация: fallback (только при касании трекпада)"), nil)
+        _ = add(state, haptics.hasTouchDetection ? tr("Касание трекпада: определяется") : tr("Касание трекпада: недоступно"), nil)
+        backlightItem = add(state, "", nil)
         refreshBacklightItem()
         refreshKeysItem()
 
         menu.addItem(.separator())
-        updateItem = NSMenuItem(title: "", action: #selector(updateAction), keyEquivalent: "")
-        updateItem.target = self
-        menu.addItem(updateItem)
-        autoUpdateItem = NSMenuItem(title: tr("Обновлять автоматически"), action: #selector(toggleAutoUpdate), keyEquivalent: "")
-        autoUpdateItem.target = self
-        autoUpdateItem.state = autoUpdate ? .on : .off
-        menu.addItem(autoUpdateItem)
-        let notices = NSMenuItem(title: tr("Уведомлять об обновлениях"), action: #selector(toggleNotices), keyEquivalent: "")
-        notices.target = self
-        notices.state = UpdateNotices.shared.enabled ? .on : .off
-        menu.addItem(notices)
-        if Startup.supported {
-            let login = NSMenuItem(title: tr("Открывать при входе в систему"), action: #selector(toggleStartup), keyEquivalent: "")
-            login.target = self
-            login.state = Startup.isOn ? .on : .off
-            menu.addItem(login)
-            startupItem = login
-        }
-        refreshUpdateItem()
-
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: tr("Выйти"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        add(menu, tr("Выйти"), "xmark.rectangle", #selector(NSApplication.terminate(_:)), key: "q").target = NSApp
         menu.delegate = self
         statusItem.menu = menu
-
     }
 
     private func refreshKeysItem() {
@@ -1223,6 +1208,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         updateItem.title = title
         updateItem.isEnabled = enabled
+        // An update that waits, or is on its way, is not hidden in the submenu
+        installItem.title = title
+        installItem.isEnabled = enabled
+        switch updater.state {
+        case .available, .working: installItem.isHidden = false
+        default: installItem.isHidden = true
+        }
     }
 
     @objc private func openSettings() {

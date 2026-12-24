@@ -82,6 +82,7 @@ private let english: [String: String] = [
     "Цвета из обложки": "Colors from the cover", "Полоски эквалайзера": "Equalizer bars", "Один цвет": "One color", "Свой у каждой полоски": "One for each bar", "Градиент": "Gradient",
     "Цвета полосок переливаются": "Bar colors flow", "Градиент на кнопках и ползунке": "Gradient on buttons and slider",
     "Туман с точками": "Mist with dots", "Переливы": "Flowing colors", "Точки": "Dots", "Скорость тумана": "Mist speed", "Количество тумана": "Amount of mist",
+    "Открывать при входе": "Open at Login", "Обновления": "Updates", "Состояние": "Status", "Дать доступ к клавишам…": "Allow access to the keyboard…", "Запущено из «Загрузок» — перенесите в «Программы»": "Running from Downloads: move it to Applications",
     "Открывать при входе в систему": "Open at login", "Открывать Aitore при входе в систему?": "Open Aitore at login?", "Тогда после перезагрузки Mac её не придётся запускать вручную. Изменить это можно в настройках.": "Then you won't have to start it by hand after restarting the Mac. You can change this in the settings.", "Открывать": "Open at Login", "Не нужно": "No Thanks",
     "Фон под музыку": "Background to the music", "Как фон слушает музыку": "How the background listens to the music", "Отметьте один фон или несколько: они рисуются вместе.": "Tick one background or several: they are drawn together.", "Если ничего не отмечено": "If none is ticked", "Горы": "Mountains", "Кольцо": "Ring", "Водопад": "Waterfall", "Зеркальная волна": "Mirrored wave", "Туман слушает музыку": "The mist listens to the music", "Общая сила": "Overall strength", "Басы": "Bass", "Барабаны": "Drums", "Подстраивать строки под голос (пробно)": "Move the lines to the voice (experimental)", "Голос и мелодия": "Voice and melody", "Шум": "Noise",
     "Главное — голос, без него мелодия: светлая лента идёт вверх и вниз за нотами.\nНа шуме частицы опускаются сверху. Нужен доступ «Запись звука системы».": "The voice comes first, without it the melody: a bright ribbon rises and falls with\nthe notes. On noise specks sink from above. Needs “System Audio Recording” access.", "Движение точек": "Movement of the dots", "Волны по точкам": "Waves in the dots", "Сила волн": "Wave strength", "Пульсация точек": "Pulsing dots", "Сила пульсации": "Pulse strength", "Смена цвета": "Color change",
@@ -156,8 +157,8 @@ private let english: [String: String] = [
     "Банковской картой.\nСумма любая.": "By bank card.\nAny amount.", "TON или USDT, только в сети TON.\nПеревод из другой сети потеряется.": "TON or USDT, on the TON network only.\nTransfers from other networks are lost.",
 
     // Menus
-    "Правка": "Edit", "Вырезать": "Cut", "Выбрать всё": "Select All", "Окно": "Window", "Вибрация включена": "Haptics on", "Настройки…": "Settings…",
-    "⚠︎ Запущено из «Загрузок» — перенесите в «Программы»": "⚠︎ Running from Downloads: move it to Applications", "Открыть настройки Input Monitoring…": "Open Input Monitoring settings…",
+    "Правка": "Edit", "Вырезать": "Cut", "Выбрать всё": "Select All", "Окно": "Window", "Настройки…": "Settings…",
+    
     "Вибрация: прямой доступ к трекпаду": "Haptics: direct trackpad access", "Вибрация: fallback (только при касании трекпада)": "Haptics: fallback (only while touching the trackpad)",
     "Касание трекпада: определяется": "Trackpad touch: detected", "Касание трекпада: недоступно": "Trackpad touch: unavailable", "Обновлять автоматически": "Update automatically", "Уведомлять об обновлениях": "Notify about updates",
     "Aitore обновилась до %@": "Aitore was updated to %@", "Нажмите, чтобы посмотреть, что нового.": "Click to see what's new.",
