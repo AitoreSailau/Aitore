@@ -149,7 +149,7 @@ private let english: [String: String] = [
     "Микрофон не найден": "No microphone found", "Микрофон не запускается": "The microphone doesn't start", "Ничего не услышал": "I didn't hear anything", "Думаю…": "Thinking…", "Не понял: %@": "I didn't get: %@",
     "Пауза": "Paused", "Играю": "Playing", "Следующий трек": "Next track", "Предыдущий трек": "Previous track", "Войдите в Spotify: Настройки → Голос": "Log in to Spotify: Settings → Voice",
     "Это пока работает только со Spotify": "This works only with Spotify for now", "Сначала включите какой-нибудь трек": "Play a track first", "Ищу другой трек из альбома…": "Looking for another track from the album…", "Ищу другой трек…": "Looking for another track…",
-    "Не нашёл другого трека": "No other track found", "Включаю ": "Playing ", "другой трек": "another track", "Ищу: %@…": "Searching: %@…", "Не нашёл: %@": "Not found: %@", "альбом": "the album", "плейлист": "the playlist", "артиста": "the artist",
+    "Не нашёл другого трека": "No other track found", "Включаю ": "Playing ", "другой трек": "another track", "Ищу: %@…": "Searching: %@…", "Не нашёл: %@": "Not found: %@", "Других вариантов не нашёл": "No other matches found", "альбом": "the album", "плейлист": "the playlist", "артиста": "the artist",
 
     // Support
     "QR-код: ": "QR code: ", "Скопировано ✓": "Copied ✓", "Скопировать": "Copy", "Открыть": "Open",

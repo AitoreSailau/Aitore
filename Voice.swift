@@ -414,7 +414,117 @@ final class SpotifyAPI {
         }
     }
 
-    func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, done: @escaping (_ uri: String?, _ name: String?) -> Void) {
+    // MARK: Joint songs ("фит Макана и Big Baby Tape")
+
+    /// Two artists named with "feat" or "плюс" between them
+    static func pair(_ query: String) -> (String, String)? {
+        guard let r = " \(query) ".range(of: " (feat|ft|featuring|фит|плюс|plus|\\+) ", options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let q = " \(query) "
+        let a = q[..<r.lowerBound].trimmingCharacters(in: .whitespaces), b = q[r.upperBound...].trimmingCharacters(in: .whitespaces)
+        return a.isEmpty || b.isEmpty ? nil : (a, b)
+    }
+
+    private static func likeness(_ a: String, _ b: String) -> Double {
+        let x = Array(sound(a)), y = Array(sound(b))
+        guard !x.isEmpty, !y.isEmpty else { return 0 }
+        return 1 - Double(distance(x, y)) / Double(max(x.count, y.count))
+    }
+
+    /// Whether `said` is this artist's name and not a name with a song's title after it
+    static func isArtist(_ said: String, _ name: String) -> Bool {
+        if sameName(said, name) { return true }
+        let count = { (s: String) in norm(s).split(separator: " ").count }
+        return count(name) >= count(said) && (likeness(said, name) >= 0.6 || fit(said, ["name": name]) >= 0.6)
+    }
+
+    private static func artists(of track: [String: Any]) -> [(id: String, name: String)] {
+        (track["artists"] as? [[String: Any]] ?? []).compactMap { a in
+            guard let id = a["id"] as? String, let name = a["name"] as? String else { return nil }
+            return (id, name)
+        }
+    }
+
+    /// Only two artists were named, without "feat": they are found together on one of the songs
+    static func duet(_ query: String, _ tracks: [[String: Any]]) -> [(id: String, name: String)]? {
+        let joiners: Set<String> = ["и", "с", "х", "x", "and", "with"]
+        let said = norm(query).split(separator: " ").map(String.init).filter { !joiners.contains($0) }.joined(separator: " ")
+        if tracks.contains(where: { sameName($0["name"] as? String ?? "", query) }) { return nil }   // it is a title
+        for t in tracks {
+            let all = artists(of: t)
+            for a in all {
+                for b in all where a.id != b.id && likeness(said, a.name + b.name) >= 0.8 { return [a, b] }
+            }
+        }
+        return nil
+    }
+
+    /// "Песня (Remix) [feat. X]" and "Песня" are one song
+    static func songKey(_ track: [String: Any]) -> String {
+        let name = (track["name"] as? String ?? "").replacingOccurrences(of: "\\s*[(\\[].*$|\\s+-\\s.*$", with: "", options: .regularExpression)
+        return name.isEmpty ? norm(track["name"] as? String ?? "") : norm(name)
+    }
+
+    /// Joint songs already played for a pair, until the app quits: the same request brings another one
+    private var played: [String: [String]] = [:]
+
+    /// A random joint song that was not played yet; when all were, they start over, but not with the last one
+    private func fresh(_ key: String, _ tracks: [[String: Any]]) -> [String: Any]? {
+        let before = played[key] ?? []
+        var left = tracks.filter { !before.contains(Self.songKey($0)) }
+        if left.isEmpty {
+            left = tracks.filter { Self.songKey($0) != before.last }
+            played[key] = before.last.map { [$0] }
+        }
+        guard let t = left.randomElement() ?? tracks.first else { return nil }
+        played[key, default: []].append(Self.songKey(t))
+        return t
+    }
+
+    private func artists(called said: String, done: @escaping ([(id: String, name: String)]) -> Void) {
+        func look(_ spellings: [String]) {
+            guard let q = spellings.first else { done([]); return }
+            get("/search", [URLQueryItem(name: "q", value: q), URLQueryItem(name: "type", value: "artist"),
+                            URLQueryItem(name: "limit", value: "5")]) { j in
+                let items = ((j?["artists"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                let fits = Self.artists(of: ["artists": items]).filter { Self.isArtist(said, $0.name) }
+                if fits.isEmpty { look(Array(spellings.dropFirst())) } else { done(fits) }
+            }
+        }
+        look([said] + Self.spellings(said))
+    }
+
+    /// A song with one of `a` and one of `b` on it; nil when there is none
+    private func joint(_ a: [(id: String, name: String)], _ b: [(id: String, name: String)], done: @escaping ([String: Any]?) -> Void) {
+        guard let x = a.first?.name, let y = b.first?.name else { done(nil); return }
+        let first = Set(a.map { $0.id }), second = Set(b.map { $0.id })
+        let exact = "artist:\"\(x)\" artist:\"\(y)\"", plain = "\(x) \(y)"
+        let pages = [(exact, 0), (exact, 10), (exact, 20), (plain, 0), (plain, 10)]
+        var found: [[String: Any]] = [], keys = Set<String>(), waiting = pages.count
+        for (q, offset) in pages {
+            get("/search", [URLQueryItem(name: "q", value: q), URLQueryItem(name: "type", value: "track"),
+                            URLQueryItem(name: "limit", value: "10"), URLQueryItem(name: "offset", value: String(offset))]) { j in
+                let items = ((j?["tracks"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                for t in items where t["uri"] is String {
+                    let ids = Set(Self.artists(of: t).map { $0.id })
+                    guard ids.count > 1, !ids.isDisjoint(with: first), !ids.isDisjoint(with: second) else { continue }
+                    if keys.insert(Self.songKey(t)).inserted { found.append(t) }
+                }
+                waiting -= 1
+                if waiting == 0 { done(self.fresh([x, y].sorted().joined(separator: "|"), found)) }
+            }
+        }
+    }
+
+    /// Without the answers the user turned down and without other versions of the same songs
+    static func without(_ uris: [String], _ items: [[String: Any]]) -> [[String: Any]] {
+        guard !uris.isEmpty else { return items }
+        let who = { (i: [String: Any]) in songKey(i) + "|" + (artists(of: i).first?.name ?? "") }
+        let bad = Set(items.filter { uris.contains($0["uri"] as? String ?? "") }.map(who))
+        return items.filter { !uris.contains($0["uri"] as? String ?? "") && !bad.contains(who($0)) }
+    }
+
+    func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, except: [String] = [],
+              done: @escaping (_ uri: String?, _ name: String?) -> Void) {
         if kind == .liked {
             let play = { (id: String) in done("spotify:user:\(id):collection", tr("Любимые треки")) }
             if let id = userID { play(id); return }
@@ -425,6 +535,10 @@ final class SpotifyAPI {
             }
             return
         }
+        let duo = kind == .track && !mine ? Self.pair(query) : nil
+        let playJoint = { (t: [String: Any]) in
+            done(t["uri"] as? String, "\(t["name"] as? String ?? query) — " + Self.artists(of: t).map { $0.name }.joined(separator: ", "))
+        }
         let search = {
             let type = kind.rawValue
             let bareName = kind == .track && own && !mine       // neither "песню" nor "артиста" was said
@@ -434,9 +548,13 @@ final class SpotifyAPI {
                 func list(_ t: String) -> [[String: Any]] {
                     ((json?[t + "s"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
                 }
-                let items = list(type)
-                if bareName, let a = Self.artist(named: query, artists: list("artist"), tracks: items) {
+                let items = Self.without(except, list(type)), again = !except.isEmpty
+                if bareName, let a = Self.artist(named: query, artists: Self.without(except, list("artist")), tracks: items) {
                     done(a["uri"] as? String, a["name"] as? String)
+                    return
+                }
+                if kind == .track, duo == nil, let two = Self.duet(query, items) {
+                    self.joint([two[0]], [two[1]]) { t in playJoint(t ?? items[0]) }
                     return
                 }
                 func play(_ best: [String: Any]?) {
@@ -450,8 +568,8 @@ final class SpotifyAPI {
                 // Names of other people's playlists say little
                 if kind == .playlist { play(items.first); return }
                 func look(_ spellings: [String], _ known: [[String: Any]]) {
-                    let best = Self.closest(query, known)
-                    if let b = best, b.fit >= 0.85 || (spellings.isEmpty && b.fit >= 0.6) { play(b.item); return }
+                    let best = Self.closest(query, Self.without(except, known))
+                    if let b = best, b.fit >= 0.85 || (spellings.isEmpty && b.fit >= (again ? 0.3 : 0.6)) { play(b.item); return }
                     guard let next = spellings.first else { play(Self.fallback(query, items)); return }
                     self.get("/search", [URLQueryItem(name: "q", value: next), URLQueryItem(name: "type", value: type),
                                          URLQueryItem(name: "limit", value: "10")]) { j in
@@ -462,13 +580,21 @@ final class SpotifyAPI {
                 look(Self.spellings(query), items)
             }
         }
+        if let (a, b) = duo {
+            artists(called: a) { first in
+                self.artists(called: b) { second in
+                    self.joint(first, second) { t in t.map(playJoint) ?? search() }
+                }
+            }
+            return
+        }
         // Playlists, "my …" and phrases without a kind: the user's own playlists win
         guard kind == .playlist || own else { search(); return }
         loadMyPlaylists { list in
-            if let p = self.matchMine(query, in: list) { done(p.uri, p.name) }
+            if let p = self.matchMine(query, in: list.filter { !except.contains($0.uri) }) { done(p.uri, p.name) }
             else if mine && kind == .track {
                 // "my X" that is not a playlist name: search it as a playlist after all
-                self.find(.playlist, query, done: done)
+                self.find(.playlist, query, except: except, done: done)
             } else { search() }
         }
     }
@@ -492,6 +618,8 @@ private extension Data {
 
 enum VoiceCommand: Equatable {
     case pause, resume, next, previous, like
+    /// "нет, это другой трек": the last request again, without what was played for it
+    case wrong
     /// "вруби другой трек": a random other song by this artist or from this album
     case another(SpotifyAPI.Scope)
     /// mine: said "мой/my"; own: check the user's playlists first (no explicit kind was said)
@@ -501,6 +629,66 @@ enum VoiceCommand: Equatable {
     struct Last: Equatable {
         let query: String
         let kind: SpotifyAPI.Kind
+    }
+
+    /// "Нет, это другой трек", "не то", "не Макан, а Моргенштерн"
+    private static func rejection(_ phrase: String, last: Last) -> VoiceCommand? {
+        let t = phrase.lowercased().replacingOccurrences(of: "ё", with: "е").components(separatedBy: CharacterSet.punctuationCharacters).joined()
+        let words = t.split(separator: " ").map(String.init), s = " " + words.joined(separator: " ") + " "
+        let no = s.range(of: "^ (нет|неа|no|nope|wrong) | (не|это не) (то|та|тот|ту|так|такой|такую) | (not|isnt) (that|this|it) | неправильн| ошибся | ошиблась ", options: .regularExpression) != nil
+        let meant = s.contains(" в виду ") || s.contains(" i meant ")
+        guard no || meant || s.hasPrefix(" не ") || s.hasPrefix(" not ") else { return nil }
+        // "не Макан, а Моргенштерн": what follows "а"; "не песню, а артиста" is understood further on
+        if let m = s.range(of: "^ (нет |no )?(не|not) .+? (а|but) ", options: .regularExpression),
+           s.range(of: "^ (нет |no )?(не|not) (the )?(песню|трек|альбом|плейлист|артиста|группу|исполнителя|song|track|album|playlist|artist) ", options: .regularExpression) == nil {
+            let rest = s[m.upperBound...].trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty, !rest.hasPrefix("друг") { return .play(last.kind == .liked ? .track : last.kind, rest, mine: false, own: true) }
+        }
+        let other = s.range(of: " (друг(ой|ую|ая|ое)|different|another|other) ", options: .regularExpression) != nil
+        let song = s.range(of: " (песн[а-я]+|трек[а-я]*|song|track) ", options: .regularExpression) != nil
+        let empty: Set<String> = ["нет", "неа", "не", "это", "то", "та", "тот", "ту", "так", "такой", "такую", "этот", "эту", "эта", "другой", "другую",
+                                  "другая", "другое", "трек", "трека", "песня", "песню", "песни", "включи", "включил", "включила", "включал", "поставь",
+                                  "поставил", "поставила", "ставил", "ставила", "вруби", "врубил", "давай", "чтобы", "чтоб", "ты", "он", "она", "я",
+                                  "имел", "имела", "имею", "в", "виду", "хотел", "хотела", "просил", "просила", "мне", "нужен", "нужна", "нужно",
+                                  "совсем", "вообще", "ну", "бро", "неправильно", "неправильный", "неправильная", "ошибся", "ошиблась", "а", "же",
+                                  "no", "nope", "wrong", "not", "isnt", "that", "this", "it", "is", "its", "one", "song", "track", "different",
+                                  "another", "other", "i", "meant", "mean", "want", "the", "play", "thats"]
+        guard !s.contains(" не нужно "), words.allSatisfy({ empty.contains($0) }), no || other else { return nil }
+        // An artist, an album or a playlist was played, but a song was meant
+        if song, last.kind == .artist || last.kind == .album || last.kind == .playlist { return .play(.track, last.query, mine: false, own: false) }
+        return .wrong
+    }
+
+    /// "Скинь какой-нибудь фит Макана и Big Baby Tape", "ещё один фит": the query is "макана feat big baby tape"
+    private static func joint(_ phrase: String, last: Last?) -> VoiceCommand? {
+        let feat = " (фит|фита|фиты|фитов|фитом|фитик|feat|feats|ft|featuring|коллаб|коллабу|совместку|совместный|совместную|совместное) "
+        guard phrase.range(of: feat, options: .regularExpression) != nil else { return nil }
+        let filler: Set<String> = ["включи", "поставь", "запусти", "сыграй", "играй", "давай", "врубай", "вруби", "скинь", "кинь", "найди",
+                                   "play", "мне", "еще", "один", "одну", "другой", "другую", "другое", "какойнибудь", "какуюнибудь", "какойто",
+                                   "нибудь", "какой", "любой", "любую", "у", "них", "их", "песню", "трек", "песня", "пожалуйста", "another", "any",
+                                   "a", "song", "track", "между", "от", "by"]
+        let joiners: Set<String> = ["и", "с", "со", "плюс", "+", "х", "x", "and", "with", "plus"]
+        func clean(_ s: Substring) -> [String] {
+            var w = s.split(separator: " ").map(String.init).filter { !filler.contains($0) }
+            while let f = w.first, joiners.contains(f) { w.removeFirst() }
+            while let l = w.last, joiners.contains(l) { w.removeLast() }
+            return w
+        }
+        let r = phrase.range(of: feat, options: .regularExpression)!
+        let left = clean(phrase[..<r.lowerBound]), right = clean(phrase[r.upperBound...])
+        var q = (left + right).joined(separator: " ")
+        if q.isEmpty {
+            guard let l = last, SpotifyAPI.pair(l.query) != nil else { return .another(.artist) }
+            q = l.query
+        } else if !left.isEmpty && !right.isEmpty {
+            q = left.joined(separator: " ") + " feat " + right.joined(separator: " ")
+        } else {
+            let all = left + right
+            if let i = all.firstIndex(where: { joiners.contains($0) }) {
+                q = all[..<i].joined(separator: " ") + " feat " + all[(i + 1)...].joined(separator: " ")
+            }
+        }
+        return .play(.track, q, mine: false, own: SpotifyAPI.pair(q) == nil)
     }
 
     /// Understands Russian and English phrases
@@ -527,11 +715,14 @@ enum VoiceCommand: Equatable {
                 " liked songs", " my likes", " favorite songs", " favourite songs", " favorite tracks", " favourite tracks"]) {
             return .play(.liked, "liked", mine: true, own: true)
         }
+        if let feat = joint(t, last: last) { return feat }
+        if let last = last, let fixed = rejection(phrase, last: last) { return fixed }
         // Another song by the same artist / from the same album
         if t.split(separator: " ").count <= 7,
            has([" другой ", " другую ", " другое ", " еще что", " ещё что", " еще одну ", " еще песню ", " еще трек ",
                 " another ", " something else ", " different "]),
            !has([" плейлист", " playlist"]) {
+            if let l = last, SpotifyAPI.pair(l.query) != nil, !has([" альбом", " album"]) { return .play(.track, l.query, mine: false, own: false) }
             if has([" альбом", " album"]) { return .another(.album) }
             if has([" исполнител", " артист", " группы", " него ", " нее ", " них ", " artist", " band"]) { return .another(.artist) }
             return .another(.any)
@@ -641,7 +832,9 @@ final class ClaudeBrain {
     Actions: play (search Spotify and play), pause, resume, next, previous, like (like the current \
     track), another (a random different song by the current artist or from the current album: \
     "вруби другой трек", "ещё что-нибудь у них"; kind album = from this album, artist = by this \
-    artist, track = either), none (just answer).
+    artist, track = either), wrong (the song just turned on for the user's request is not the one they \
+    meant and they don't say which one: "нет, это другой трек", "не то", "не та песня"; the app then \
+    plays the next match for the same request), none (just answer).
     For play: kind is track, album, playlist, artist, or liked (the user's Liked Songs: "любимые \
     треки", "мои лайки"). query is what to search for, fixing obviously misheard names of artists, \
     albums and songs. mine is true when the user means their own playlist ("мой плейлист …"). For a \
@@ -650,6 +843,9 @@ final class ClaudeBrain {
     A bare name of a singer or band ("вруби Франк Синатра", "Rammstein") means the artist: kind artist. \
     A bare title of a well-known song means kind track. When you can't tell, kind is unclear. Write \
     names in query in their original spelling and basic form ("Франка Синатру" is "Frank Sinatra").
+    When the user wants any joint song of two artists ("фит Макана и Big Baby Tape", "Макан плюс Big Baby \
+    Tape", "ещё один их фит"), use kind track and the query "MACAN feat Big Baby Tape": only the two names, \
+    no title. The app itself picks a different joint song each time, so don't name one in reply.
     Earlier commands, if given, show what the user asked and what happened. Use them to understand \
     corrections and references: "нет, я имел в виду артиста", "не то", "его альбом", "ещё раз". In a \
     correction, never put words like "нет, я имел в виду" into query, and don't repeat the choice \
@@ -662,7 +858,7 @@ final class ClaudeBrain {
     private static let schema: [String: Any] = [
         "type": "object",
         "properties": [
-            "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "another", "none"]],
+            "action": ["type": "string", "enum": ["play", "pause", "resume", "next", "previous", "like", "another", "wrong", "none"]],
             "kind": ["type": "string", "enum": ["track", "album", "playlist", "artist", "liked", "unclear"]],
             "query": ["type": "string"],
             "mine": ["type": "boolean"],
@@ -702,6 +898,7 @@ final class ClaudeBrain {
             case "next": cmd = .next
             case "previous": cmd = .previous
             case "like": cmd = .like
+            case "wrong": cmd = .wrong
             case "another": cmd = .another(kind == .album ? .album : kind == .artist ? .artist : .any)
             default: cmd = nil
             }
@@ -900,6 +1097,8 @@ final class VoiceAssistant: ObservableObject {
     // Short memory: the last commands with what came of them. Kept only while the app runs.
     private var memory: [(at: Date, text: String)] = []
     private var last: (at: Date, what: VoiceCommand.Last)?
+    /// The last request as it was made and everything played for it
+    private var asked: (kind: SpotifyAPI.Kind, query: String, mine: Bool, own: Bool, tried: [String])?
     private var phrase = ""
     private static let memorySize = 6, memoryAge: TimeInterval = 15 * 60
 
@@ -1073,6 +1272,8 @@ final class VoiceAssistant: ObservableObject {
         self.phrase = phrase
         let brain = ClaudeBrain.shared
         guard brain.isOn else { runLocal(phrase); return }
+        // "Нет, это другой трек" is clear without the AI
+        if VoiceCommand.parse(phrase, last: recent) == .wrong { run(.wrong); return }
         show(tr("Думаю…"), keep: true)
         let playing = spotify.title.isEmpty ? "" : "\(spotify.title) — \(spotify.artist)"
         brain.interpret(phrase, nowPlaying: playing, earlier: earlier) { [weak self] answer, error in
@@ -1087,8 +1288,10 @@ final class VoiceAssistant: ObservableObject {
         }
     }
 
+    /// What was played last by voice, unless it was long ago
+    private var recent: VoiceCommand.Last? { last.flatMap { Date().timeIntervalSince($0.at) < Self.memoryAge ? $0.what : nil } }
+
     private func runLocal(_ phrase: String, note: String? = nil) {
-        let recent = last.flatMap { Date().timeIntervalSince($0.at) < Self.memoryAge ? $0.what : nil }
         guard let cmd = VoiceCommand.parse(phrase, last: recent) else {
             remember("not understood")
             Self.sound("Funk"); show(note.map { "Claude: \($0)" } ?? tr("Не понял: %@", "\(phrase)")); return
@@ -1104,6 +1307,10 @@ final class VoiceAssistant: ObservableObject {
         case .previous: spotify.previous(); remember("previous track"); show(reply ?? tr("Предыдущий трек"))
         case .like: spotify.like(); remember("liked \(spotify.title)"); show(reply ?? tr("Лайк"))
         case .another(let scope):
+            // After a joint song: another joint song of the same two
+            if scope != .album, let l = recent, SpotifyAPI.pair(l.query) != nil {
+                run(.play(.track, l.query, mine: false, own: false), reply: reply); return
+            }
             let api = SpotifyAPI.shared
             guard !api.clientID.isEmpty, api.isLoggedIn else {
                 show(tr("Войдите в Spotify: Настройки → Голос")); return
@@ -1119,35 +1326,51 @@ final class VoiceAssistant: ObservableObject {
                 self.remember("played another track: \(name ?? "")")
                 self.show(tr("Включаю ") + (name ?? tr("другой трек")), seconds: 4)
             }
-        case .play(let kind, let q, let mine, let own):
-            let api = SpotifyAPI.shared
-            guard !api.clientID.isEmpty, api.isLoggedIn else {
-                show(tr("Войдите в Spotify: Настройки → Голос")); return
+        case .wrong:
+            guard let a = asked, let l = last, Date().timeIntervalSince(l.at) < Self.memoryAge else {
+                run(.another(.any), reply: reply); return
             }
-            show(tr("Ищу: %@…", "\(q)"), keep: true)
-            api.find(kind, q, mine: mine, own: own) { [weak self] uri, name in
-                guard let self = self else { return }
-                guard let uri = uri else {
-                    self.remember("found nothing for \(kind.rawValue) \"\(q)\"")
-                    Self.sound("Funk"); self.show(tr("Не нашёл: %@", "\(q)")); return
-                }
-                self.spotify.play(uri: uri)
-                // A bare name may have turned out to be an artist or an own playlist
-                let found = uri.split(separator: ":").dropFirst().first.flatMap { SpotifyAPI.Kind(rawValue: String($0)) } ?? kind
-                self.last = (Date(), VoiceCommand.Last(query: q, kind: found))
-                self.remember("played \(found.rawValue) \"\(name ?? q)\"")
-                let what: String
-                switch found {
-                case .album: what = tr("альбом")
-                case .playlist: what = tr("плейлист")
-                case .artist: what = tr("артиста")
-                case .track, .liked: what = ""
-                }
-                if let r = reply, !r.isEmpty, let n = name {
-                    self.show(r + " · " + n, seconds: 5)
-                } else {
-                    self.show((tr("Включаю ") + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
-                }
+            play(a.kind, a.query, mine: a.mine, own: a.own, except: a.tried, reply: reply)
+        case .play(let kind, let q, let mine, let own):
+            // The same words again while the answer to them is playing: it was not the right one
+            if let a = asked, let l = last, a.kind == kind, SpotifyAPI.norm(a.query) == SpotifyAPI.norm(q), kind == .track,
+               Date().timeIntervalSince(l.at) < 180, a.tried.last == spotify.currentURI {
+                play(kind, q, mine: mine, own: own, except: a.tried, reply: reply)
+            } else {
+                play(kind, q, mine: mine, own: own, except: [], reply: reply)
+            }
+        }
+    }
+
+    private func play(_ kind: SpotifyAPI.Kind, _ q: String, mine: Bool, own: Bool, except: [String], reply: String?) {
+        let api = SpotifyAPI.shared
+        guard !api.clientID.isEmpty, api.isLoggedIn else {
+            show(tr("Войдите в Spotify: Настройки → Голос")); return
+        }
+        show(tr("Ищу: %@…", "\(q)"), keep: true)
+        api.find(kind, q, mine: mine, own: own, except: except) { [weak self] uri, name in
+            guard let self = self else { return }
+            guard let uri = uri else {
+                self.remember("found nothing for \(kind.rawValue) \"\(q)\"")
+                Self.sound("Funk"); self.show(except.isEmpty ? tr("Не нашёл: %@", "\(q)") : tr("Других вариантов не нашёл")); return
+            }
+            self.spotify.play(uri: uri)
+            self.asked = (kind, q, mine, own, except + [uri])
+            // A bare name may have turned out to be an artist or an own playlist
+            let found = uri.split(separator: ":").dropFirst().first.flatMap { SpotifyAPI.Kind(rawValue: String($0)) } ?? kind
+            self.last = (Date(), VoiceCommand.Last(query: q, kind: found))
+            self.remember("played \(found.rawValue) \"\(name ?? q)\"")
+            let what: String
+            switch found {
+            case .album: what = tr("альбом")
+            case .playlist: what = tr("плейлист")
+            case .artist: what = tr("артиста")
+            case .track, .liked: what = ""
+            }
+            if let r = reply, !r.isEmpty, let n = name {
+                self.show(r + " · " + n, seconds: 5)
+            } else {
+                self.show((tr("Включаю ") + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
             }
         }
     }
