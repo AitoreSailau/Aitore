@@ -90,8 +90,10 @@ final class Timekeeper: ObservableObject {
         guard #available(macOS 26.0, *) else { return }
         state = .working
         Task.detached(priority: .utility) {
-            let words = await Self.recognise(heard, text: text)
+            var words = await Self.recognise(heard, text: text)
+            words = await Self.again(heard, words, text, length)
             let made = Self.align(text, words, duration: length)
+            if Self.testing { Self.note(name, words, made) }
             if let real = times { Self.report(name, text, words.count, made, real) }
             else if let m = made { Self.save(k, text, m) }
             await MainActor.run {
@@ -143,6 +145,24 @@ final class Timekeeper: ObservableObject {
             all += await recognise(sound, locale: locale, text: text)
         }
         return all.sorted { $0.time < $1.time }
+    }
+
+    /// Places where lines went unheard, listened to once more on their own: after a long stretch of music the
+    /// recognizer often misses the first words, and in a short piece it does not
+    @available(macOS 26.0, *)
+    static func again(_ sound: [Int16], _ words: [Word], _ text: [String], _ duration: Double) async -> [Word] {
+        guard let first = lay(text, words, duration: duration) else { return words }
+        var all = words
+        for h in first.holes.prefix(12) where h.to - h.from > 1.5 {
+            let from = max(h.from - 0.3, h.to - 45, 0), a = Int(from * rate), b = min(Int((h.to + 1) * rate), sound.count)
+            guard a < b else { continue }
+            let more = await recognise(Array(sound[a..<b]), text: text).map { Word(time: $0.time + from, text: $0.text) }.filter { $0.time < h.to }
+            guard !more.isEmpty else { continue }
+            all = all.filter { $0.time < from || $0.time >= h.to } + more
+        }
+        all.sort { $0.time < $1.time }
+        guard let second = lay(text, all, duration: duration), second.sure > first.sure else { return words }
+        return all
     }
 
     /// The language of the song, and the second one when there is a lot of it (Russian rap with English lines)
@@ -225,7 +245,10 @@ final class Timekeeper: ObservableObject {
     static func isHeading(_ l: String) -> Bool { l.hasPrefix("[") && l.hasSuffix("]") }
 
     /// The time of every line (nil for empty lines and headings); nil when too little of the song was understood
-    static func align(_ text: [String], _ heard: [Word], duration: Double) -> [Double?]? {
+    static func align(_ text: [String], _ heard: [Word], duration: Double) -> [Double?]? { lay(text, heard, duration: duration)?.times }
+
+    /// The same with the number of lines that were understood, and the places of the others
+    static func lay(_ text: [String], _ heard: [Word], duration: Double) -> (times: [Double?], sure: Int, holes: [(from: Double, to: Double)])? {
         func plain(_ s: String) -> [Character] { Array(SpotifyAPI.sound(s)) }
         var words: [(line: Int, before: Int, at: [Character])] = []       // `before`: letters of the line before the word
         var size = [Int](repeating: 0, count: text.count)
@@ -277,7 +300,12 @@ final class Timekeeper: ObservableObject {
         }
 
         // Lines that were understood
-        let pace = 0.075                                       // seconds a letter, when nothing better is known
+        // Seconds a letter: as fast as this song is sung, measured on the lines heard from end to end
+        let paces = found.compactMap { h -> Double? in
+            guard let a = h.first, let z = h.last, z.before - a.before >= 8, z.time > a.time, z.time - a.time < 12 else { return nil }
+            return (z.time - a.time) / Double(z.before - a.before)
+        }.sorted()
+        let pace = paces.count < 3 ? 0.1 : min(max(paces[paces.count / 2], 0.05), 0.3)
         var start = [Double?](repeating: nil, count: text.count), end = start
         let sung = text.indices.filter { size[$0] > 0 }
         var floor = 0.0
@@ -295,13 +323,14 @@ final class Timekeeper: ObservableObject {
         guard sure.count * 2 >= sung.count, sure.count >= 4 else { return nil }
 
         // The others share the time between their neighbours
-        var at = 0
+        var at = 0, holes: [(from: Double, to: Double)] = []
         while at < sung.count {
             guard start[sung[at]] == nil else { at += 1; continue }
             var to = at
             while to < sung.count, start[sung[to]] == nil { to += 1 }
             let group = sung[at..<to], need = group.map { Double(size[$0]) * pace + 0.3 }, all = need.reduce(0, +)
             let left = at > 0 ? end[sung[at - 1]] : nil, right = to < sung.count ? start[sung[to]] : nil
+            holes.append((left ?? 0, right ?? duration))
             var t = left ?? max((right ?? all) - all, 0)
             var scale = 1.0
             if let a = left, let b = right { scale = min(max(b - a, 0) / all, 1.6) }
@@ -317,7 +346,7 @@ final class Timekeeper: ObservableObject {
         }
         var last = 0.0
         for l in sung { last = max(last, start[l] ?? last); start[l] = last }
-        return start
+        return (start, sure.count, holes)
     }
 
     // MARK: Files
@@ -335,10 +364,20 @@ final class Timekeeper: ObservableObject {
         zip(text, times).compactMap { l, t in t.map { String(format: "[%02d:%05.2f] ", Int($0 / 60), $0.truncatingRemainder(dividingBy: 60)) + l } }.joined(separator: "\n")
     }
     private static func save(_ key: String, _ text: [String], _ times: [Double?]) {
-        try? lrc(text, times).write(to: file(key), atomically: true, encoding: .utf8)
+        try? (version + "\n" + lrc(text, times)).write(to: file(key), atomically: true, encoding: .utf8)
     }
     /// The times made earlier for this song
-    static func saved(_ key: String) -> String? { try? String(contentsOf: file(key), encoding: .utf8) }
+    static func saved(_ key: String) -> String? {
+        (try? String(contentsOf: file(key), encoding: .utf8)).flatMap { $0.hasPrefix(version + "\n") ? $0 : nil }
+    }
+    /// Times made in an older, worse way are made anew
+    private static let version = "[ve:2]"
+
+    /// For measuring: what was heard
+    private static func note(_ name: String, _ words: [Word], _ made: [Double?]?) {
+        let line = name + "\n" + words.map { String(format: "%.1f:", $0.time) + $0.text }.joined(separator: " ") + "\n" + (made ?? []).map { $0.map { String(format: "%.1f", $0) } ?? "-" }.joined(separator: " ")
+        try? line.write(to: folder.appendingPathComponent("heard.txt"), atomically: true, encoding: .utf8)
+    }
 
     private static func report(_ name: String, _ text: [String], _ words: Int, _ made: [Double?]?, _ real: [Double]) {
         var line = "\(name): heard \(words) words of \(text.joined(separator: " ").split(separator: " ").count)"
