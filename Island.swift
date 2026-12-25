@@ -59,6 +59,18 @@ enum IslandButton: String, CaseIterable {
     var defaultSide: Side { self == .shuffle || self == .loop ? .right : .left }
 }
 
+/// Colour of the line of the song under the buttons
+enum IslandLineColor: Int, CaseIterable {
+    case white, cover, flow
+    var title: String {
+        switch self {
+        case .white: return tr("Белый")
+        case .cover: return tr("Цвет обложки")
+        case .flow: return tr("Перелив из обложки")
+        }
+    }
+}
+
 /// Size and layout of the island. Sizes too small for the content are widened to fit it.
 final class IslandPrefs: ObservableObject {
     static let shared = IslandPrefs()
@@ -81,6 +93,13 @@ final class IslandPrefs: ObservableObject {
     @Published private var sides: [IslandButton: IslandButton.Side] = Dictionary(uniqueKeysWithValues: IslandButton.allCases.map {
         ($0, (d.object(forKey: "islandButton.\($0.rawValue)") as? Int).flatMap(IslandButton.Side.init) ?? $0.defaultSide)
     })
+
+    /// The line being sung, under the buttons
+    static let lineSizeRange = 10...20
+    @Published var line = d.object(forKey: "islandLine") as? Bool ?? true { didSet { Self.d.set(line, forKey: "islandLine") } }
+    @Published var lineSize = int("islandLineSize", 13, lineSizeRange) { didSet { Self.d.set(lineSize, forKey: "islandLineSize") } }
+    @Published var lineColor = IslandLineColor(rawValue: d.integer(forKey: "islandLineColor")) ?? .white { didSet { Self.d.set(lineColor.rawValue, forKey: "islandLineColor") } }
+    var lineHeight: CGFloat { (CGFloat(lineSize) * 1.35).rounded() }
 
     /// Colours from the cover
     @Published var barColors = BarColors(rawValue: d.object(forKey: "barColors") as? Int ?? BarColors.gradient.rawValue) ?? .gradient {
@@ -107,6 +126,7 @@ final class IslandPrefs: ObservableObject {
 
     func reset() {
         ear = 40; extra = 0; width = 420; height = 178; buttonScale = 100
+        line = true; lineSize = 13; lineColor = .white
         barColors = .gradient; barsFlow = true; flowAll = false; flowSpeed = 40
         IslandButton.allCases.forEach { setSide($0, $0.defaultSide) }
     }
@@ -118,11 +138,12 @@ final class IslandPrefs: ObservableObject {
     }
     /// Everything in the expanded player except the artwork row
     private func chrome(_ notch: CGSize) -> CGFloat { max(notch.height - 10, 0) + 68 + 36 * scale }
-    func expandedSize(notch: CGSize) -> CGSize {
+    /// `line`: with room for the line of the song below the buttons
+    func expandedSize(notch: CGSize, line: Bool = false) -> CGSize {
         let side = CGFloat(max(buttons(.left).count, buttons(.right).count))
         let needed = 40 + 20 + 114 * scale + 2 * side * (32 * scale + 2) + 12
         return CGSize(width: max(CGFloat(width), needed, collapsedSize(notch: notch).width),
-                      height: max(CGFloat(height), chrome(notch) + 44))
+                      height: max(CGFloat(height), chrome(notch) + 44) + (line ? lineHeight + 6 : 0))
     }
     /// The cover grows with the height of the island
     func artworkSize(notch: CGSize) -> CGFloat {
@@ -428,6 +449,8 @@ final class IslandModel: ObservableObject {
     @Published var expanded = false
     /// What the theme of the song puts on the cover and along the bottom
     @Published private(set) var dress = IslandDress(nil)
+    /// The song has lines with times, and the island is to show them
+    @Published private(set) var hasLine = false
     private var bag: [AnyCancellable] = []
     /// Not @Published: 24 updates a second go straight to the bar layers, never through SwiftUI
     private(set) var levels = [Float](repeating: 0, count: Spectrum.bands)
@@ -449,6 +472,16 @@ final class IslandModel: ObservableObject {
         Publishers.Merge3(spotify.objectWillChange.map { _ in }, lyricsWindow.lyrics.$lines.map { _ in }, ThemeStore.shared.$themes.map { _ in })
             .receive(on: DispatchQueue.main)          // these fire before the value changes
             .sink { [weak self] in self?.updateDress() }
+            .store(in: &bag)
+        // The text is loaded only when somebody looks: with the island open, or in the karaoke window
+        $expanded.combineLatest(IslandPrefs.shared.$line)
+            .map { $0 && $1 }.removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] on in self?.lyricsWindow.onIsland = on }
+            .store(in: &bag)
+        Publishers.Merge3(spotify.$trackKey.map { _ in }, lyricsWindow.lyrics.$state.map { _ in }, IslandPrefs.shared.$line.map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.updateLine() }
             .store(in: &bag)
         spectrum.onLevels = { [weak self] l in self?.receive(l) }
         BeatFinder.shared.onWant = { [weak self] in self?.update() }
@@ -485,6 +518,12 @@ final class IslandModel: ObservableObject {
         let d = IslandDress(ThemeStore.shared.theme(title: s.title, artist: s.artist, album: s.album,
                                                     lines: lyricsWindow.lyrics.lines(title: s.title, artist: s.artist)))
         if d != dress { dress = d }
+    }
+
+    private func updateLine() {
+        let l = lyricsWindow.lyrics
+        let has = IslandPrefs.shared.line && l.synced && !l.lines(title: spotify.title, artist: spotify.artist).isEmpty
+        if has != hasLine { hasLine = has }
     }
 
     private func receive(_ l: [Float]) {
@@ -848,6 +887,44 @@ struct ProgressBar: View {
     }
 }
 
+/// The line being sung. A view of its own, so that a new line redraws only itself
+struct IslandLine: View {
+    @ObservedObject var lyrics: Lyrics
+    @ObservedObject var spotify: Player
+    @ObservedObject var prefs = IslandPrefs.shared
+    /// In the settings, when there is no real line to show
+    var sample: String?
+
+    private var text: String {
+        if let s = sample { return s }
+        guard lyrics.lines.indices.contains(lyrics.current), !lyrics.lines[lyrics.current].text.isEmpty else { return "♪" }     // music without words
+        return lyrics.lines[lyrics.current].text
+    }
+    private var label: some View {
+        Text(text).font(.system(size: CGFloat(prefs.lineSize), weight: .semibold))
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    var body: some View {
+        ZStack {
+            Group {
+                switch prefs.lineColor {
+                case .white: label.foregroundColor(.white.opacity(0.92))
+                case .cover: label.foregroundColor(spotify.accent)
+                case .flow: FlowView(style: prefs.flowStyle(spotify), phase: 0, span: 0.5).mask(label)
+                }
+            }
+            .id(sample == nil ? lyrics.current : -2)
+            .transition(.asymmetric(insertion: .offset(y: prefs.lineHeight * 0.7).combined(with: .opacity),
+                                    removal: .offset(y: -prefs.lineHeight * 0.7).combined(with: .opacity)))
+        }
+        .animation(.easeOut(duration: 0.25), value: lyrics.current)
+        .frame(height: prefs.lineHeight)
+        .clipped()
+    }
+}
+
 struct IslandView: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var spotify: Player
@@ -862,7 +939,8 @@ struct IslandView: View {
     private var artist: String { example != nil && spotify.artist.isEmpty ? tr("Исполнитель") : spotify.artist }
 
     private var collapsedSize: CGSize { prefs.collapsedSize(notch: notch) }
-    private var size: CGSize { isExpanded ? prefs.expandedSize(notch: notch) : collapsedSize }
+    private var size: CGSize { isExpanded ? prefs.expandedSize(notch: notch, line: showsLine) : collapsedSize }
+    private var showsLine: Bool { example == nil ? model.hasLine : prefs.line }
     private var radius: CGFloat { isExpanded ? 28 : collapsedSize.height * 0.4 }
 
     var body: some View {
@@ -884,6 +962,7 @@ struct IslandView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: isExpanded)
+        .animation(.spring(response: 0.38, dampingFraction: 0.85), value: showsLine)
         .animation(.easeOut(duration: 0.7), value: model.dress.snow)
     }
 
@@ -1011,6 +1090,11 @@ struct IslandView: View {
                     IconButton(symbol: "forward.fill", size: 17, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.55) { spotify.next() }
                 }
             }
+            if showsLine {
+                IslandLine(lyrics: model.lyricsWindow.lyrics, spotify: spotify, sample: model.hasLine ? nil : tr("Эту строку сейчас поют"))
+                    .padding(.top, -2)
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 10)
@@ -1033,7 +1117,7 @@ final class IslandController {
     private var screenFrame = NSRect.zero
     /// Window size: the expanded island (the wider state) plus room for its shadow and spring
     private var canvas: CGSize {
-        let s = IslandPrefs.shared.expandedSize(notch: notch)
+        let s = IslandPrefs.shared.expandedSize(notch: notch, line: IslandPrefs.shared.line)
         return CGSize(width: s.width + 60, height: s.height + 40)
     }
 
@@ -1113,7 +1197,7 @@ final class IslandController {
     /// The black area on screen right now, in screen coordinates
     private func visibleRect() -> NSRect {
         let p = IslandPrefs.shared
-        let s = model.expanded ? p.expandedSize(notch: notch) : p.collapsedSize(notch: notch)
+        let s = model.expanded ? p.expandedSize(notch: notch, line: model.hasLine) : p.collapsedSize(notch: notch)
         // 2 pt past the top edge: a mouse pushed against it is exactly at maxY, which a rect doesn't contain
         return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height + 2)
     }

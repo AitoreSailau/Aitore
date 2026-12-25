@@ -414,11 +414,14 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
     private var bag: [AnyCancellable] = []
 
     var isOpen: Bool { panel?.isVisible == true }
+    /// The open island shows the line being sung, from the same text
+    var onIsland = false { didSet { if onIsland != oldValue { sync() } } }
+    private var needed: Bool { isOpen || onIsland }
 
     init(spotify: Player) {
         self.spotify = spotify
         super.init()
-        // New track, play/pause or seek: reload and re-follow, but only while the window is open
+        // New track, play/pause or seek: reload and re-follow, but only while somebody looks
         spotify.$trackKey.combineLatest(spotify.$playing)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.sync() }
@@ -450,7 +453,7 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
 
     func close() {
         panel?.orderOut(nil)
-        lyrics.follow(spotify, active: false)
+        follow()
     }
 
     private func make() {
@@ -496,23 +499,23 @@ final class LyricsWindow: NSObject, NSWindowDelegate {
     /// Called by the settings
     func applyPrefs() {
         panel?.level = LyricsPrefs.shared.onTop ? .floating : .normal
-        if isOpen { follow() }
+        if needed { follow() }
         DispatchQueue.main.async { self.panel?.invalidateShadow() }      // the shadow follows the corners
     }
 
     private func sync() {
-        guard isOpen else { return }
+        guard needed else { follow(); return }
         SongMap.shared.song(title: spotify.title, artist: spotify.artist, duration: spotify.duration)
         lyrics.load(title: spotify.title, artist: spotify.artist, album: spotify.album, duration: spotify.duration)
         follow()
     }
 
     private func follow() {
-        lyrics.follow(spotify, active: isOpen)
+        lyrics.follow(spotify, active: needed)
     }
 
     func windowWillClose(_ notification: Notification) {
-        lyrics.follow(spotify, active: false)
+        lyrics.follow(spotify, active: onIsland)
     }
 }
 

@@ -686,6 +686,10 @@ final class SettingsWindow {
         barColors.addItems(withTitles: BarColors.allCases.map { $0.title })
         barColors.selectItem(at: ip.barColors.rawValue)
         bind(barColors) { [unowned barColors] in ip.barColors = BarColors(rawValue: barColors.indexOfSelectedItem) ?? .gradient }
+        let lineColor = NSPopUpButton(frame: .zero, pullsDown: false)
+        lineColor.addItems(withTitles: IslandLineColor.allCases.map { $0.title })
+        lineColor.selectItem(at: ip.lineColor.rawValue)
+        bind(lineColor) { [unowned lineColor] in ip.lineColor = IslandLineColor(rawValue: lineColor.indexOfSelectedItem) ?? .white; showIsland(true) }
         let resetIsland = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
         bind(resetIsland) { [weak self] in
             ip.reset()
@@ -720,6 +724,16 @@ final class SettingsWindow {
                 checkbox(tr("Градиент на кнопках и ползунке"), ip.flowAll) { ip.flowAll = $0 },
                 labelRow(tr("Скорость перелива"), slider(0, 100, ip.flowSpeed, unit: " %") { ip.flowSpeed = $0 }),
                 note(tr("Если на обложке один цвет, берутся его оттенки. На паузе ничего не движется.")),
+            ]),
+            separator(),
+            vstack([
+                header(tr("Строка песни")),
+                checkbox(tr("Показывать строку под кнопками"), ip.line) { ip.line = $0; showIsland(true) },
+                labelRow(tr("Размер строки"), slider(IslandPrefs.lineSizeRange.lowerBound, IslandPrefs.lineSizeRange.upperBound, ip.lineSize, unit: " pt") {
+                    ip.lineSize = $0; showIsland(true)
+                }),
+                labelRow(tr("Цвет строки"), lineColor),
+                note(tr("Видна на раскрытом островке, если у текста песни есть тайм-коды.")),
             ]),
             separator(),
             vstack([
