@@ -139,11 +139,11 @@ final class IslandPrefs: ObservableObject {
     /// Everything in the expanded player except the artwork row
     private func chrome(_ notch: CGSize) -> CGFloat { max(notch.height - 10, 0) + 68 + 36 * scale }
     /// `line`: with room for the line of the song below the buttons
-    func expandedSize(notch: CGSize, line: Bool = false) -> CGSize {
+    func expandedSize(notch: CGSize, line: Bool = false, choices: Bool = false) -> CGSize {
         let side = CGFloat(max(buttons(.left).count, buttons(.right).count))
         let needed = 40 + 20 + 114 * scale + 2 * side * (32 * scale + 2) + 12
         return CGSize(width: max(CGFloat(width), needed, collapsedSize(notch: notch).width),
-                      height: max(CGFloat(height), chrome(notch) + 44) + (line ? lineHeight + 6 : 0))
+                      height: max(CGFloat(height), chrome(notch) + 44) + (line ? lineHeight + 6 : 0) + (choices ? ChoiceRow.height + 8 : 0))
     }
     /// The cover grows with the height of the island
     func artworkSize(notch: CGSize) -> CGFloat {
@@ -520,6 +520,11 @@ final class IslandModel: ObservableObject {
         if d != dress { dress = d }
     }
 
+    /// The open island as it is now: with the line of the song or with songs to choose from
+    func openSize(notch: CGSize) -> CGSize {
+        IslandPrefs.shared.expandedSize(notch: notch, line: hasLine && voice.choices.isEmpty, choices: !voice.choices.isEmpty)
+    }
+
     private func updateLine() {
         let l = lyricsWindow.lyrics
         let has = IslandPrefs.shared.line && l.synced && !l.lines(title: spotify.title, artist: spotify.artist).isEmpty
@@ -800,9 +805,9 @@ struct VoiceRow: View {
                 Bars(hub: voice.hub, style: BarStyle(colors: .single, palette: [Palette.rgb(NSColor(color))]), count: 7, width: 2.5, height: 19)
                     .frame(width: Bars.size(count: 7, width: 2.5, height: 0).width, height: 19)
             } else {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundColor(color)
+                Image(systemName: voice.choices.isEmpty ? "checkmark.circle.fill" : "questionmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundColor(color)
             }
-            Text(voice.listening ? (voice.transcript.isEmpty ? tr("Слушаю…") : voice.transcript) : voice.status)
+            Text(voice.listening ? (voice.transcript.isEmpty ? (voice.choices.isEmpty ? tr("Слушаю…") : tr("Какую включить? Скажите или нажмите")) : voice.transcript) : voice.status)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white)
                 .lineLimit(1)
@@ -812,6 +817,41 @@ struct VoiceRow: View {
         .frame(height: 27)
         .padding(.horizontal, 10)
         .background(Capsule().fill(color.opacity(0.15)))
+    }
+}
+
+/// "Which one?": the songs that fit the request, numbered, so that "вторую" can be said
+struct ChoiceRow: View {
+    let choices: [SpotifyAPI.Option]
+    let color: Color
+    let choose: (Int) -> Void
+    static let height: CGFloat = 38
+    @State private var hover = -1
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(choices.indices, id: \.self) { i in
+                Button { choose(i) } label: {
+                    HStack(spacing: 7) {
+                        Text("\(i + 1)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundColor(color)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(choices[i].artist).font(.system(size: 11.5, weight: .semibold)).foregroundColor(.white)
+                            Text(choices[i].title).font(.system(size: 9.5)).foregroundColor(.gray)
+                        }
+                        .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(color.opacity(hover == i ? 0.34 : 0.16)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 ? i : hover == i ? -1 : hover }
+                .help("\(choices[i].title) — \(choices[i].artist)")
+            }
+        }
+        .frame(height: Self.height)
     }
 }
 
@@ -939,8 +979,8 @@ struct IslandView: View {
     private var artist: String { example != nil && spotify.artist.isEmpty ? tr("Исполнитель") : spotify.artist }
 
     private var collapsedSize: CGSize { prefs.collapsedSize(notch: notch) }
-    private var size: CGSize { isExpanded ? prefs.expandedSize(notch: notch, line: showsLine) : collapsedSize }
-    private var showsLine: Bool { example == nil ? model.hasLine : prefs.line }
+    private var size: CGSize { isExpanded ? (example == nil ? model.openSize(notch: notch) : prefs.expandedSize(notch: notch, line: showsLine)) : collapsedSize }
+    private var showsLine: Bool { example == nil ? model.hasLine && voice.choices.isEmpty : prefs.line }
     private var radius: CGFloat { isExpanded ? 28 : collapsedSize.height * 0.4 }
 
     var body: some View {
@@ -963,6 +1003,7 @@ struct IslandView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(response: 0.38, dampingFraction: 0.78), value: isExpanded)
         .animation(.spring(response: 0.38, dampingFraction: 0.85), value: showsLine)
+        .animation(.spring(response: 0.38, dampingFraction: 0.85), value: voice.choices)
         .animation(.easeOut(duration: 0.7), value: model.dress.snow)
     }
 
@@ -1071,6 +1112,9 @@ struct IslandView: View {
             }
             if voice.listening || !voice.status.isEmpty {
                 VoiceRow(voice: voice, color: spotify.accent)
+                if example == nil, !voice.choices.isEmpty {
+                    ChoiceRow(choices: voice.choices, color: spotify.accent) { voice.choose($0) }.transition(.opacity)
+                }
             } else {
                 ProgressBar(spotify: spotify, flow: prefs.flow(spotify))
             }
@@ -1117,7 +1161,7 @@ final class IslandController {
     private var screenFrame = NSRect.zero
     /// Window size: the expanded island (the wider state) plus room for its shadow and spring
     private var canvas: CGSize {
-        let s = IslandPrefs.shared.expandedSize(notch: notch, line: IslandPrefs.shared.line)
+        let s = IslandPrefs.shared.expandedSize(notch: notch, line: IslandPrefs.shared.line, choices: true)
         return CGSize(width: s.width + 60, height: s.height + 40)
     }
 
@@ -1197,7 +1241,7 @@ final class IslandController {
     /// The black area on screen right now, in screen coordinates
     private func visibleRect() -> NSRect {
         let p = IslandPrefs.shared
-        let s = model.expanded ? p.expandedSize(notch: notch, line: model.hasLine) : p.collapsedSize(notch: notch)
+        let s = model.expanded ? model.openSize(notch: notch) : p.collapsedSize(notch: notch)
         // 2 pt past the top edge: a mouse pushed against it is exactly at maxY, which a rect doesn't contain
         return NSRect(x: screenFrame.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height + 2)
     }

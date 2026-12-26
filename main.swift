@@ -919,6 +919,11 @@ final class SettingsWindow {
             ]),
             separator(),
             vstack([
+                checkbox(tr("Переспрашивать, если не ясно, какой трек нужен"), SpotifyAPI.asks) { SpotifyAPI.asks = $0 },
+                note(tr("На островке появятся варианты, и сразу включится микрофон: скажите «вторую»,\nназовите исполнителя или нажмите. Без ответа включится первый.")),
+            ]),
+            separator(),
+            vstack([
                 ch,
                 note(tr("С ключом Anthropic понимает свободные просьбы («поставь что-нибудь бодрое»,\n«что сейчас играет?»), помнит последние команды и отвечает текстом.\nБесплатно: ключ OpenRouter (openrouter.ai → Keys), бесплатные модели с лимитами.\nПлатно: ключ Anthropic (platform.claude.com) — Claude Haiku 5.5.\nКлюч хранится в связке ключей macOS.")),
                 labelRow(tr("API-ключ"), keyRow),

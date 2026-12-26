@@ -11,7 +11,8 @@ import Security
 // "Включи альбом …", "поставь плейлист …", "включи Metallica", "пауза", "дальше".
 // Speech is recognised by macOS (on the Mac when the language supports it). Only the search goes
 // to the Spotify Web API, with the user's own Client ID; playback is done by the Spotify app.
-// The microphone is on only between a press of the mic button and the end of the phrase.
+// The microphone is on only between a press of the mic button and the end of the phrase, and once more
+// for the answer when the assistant asks which song was meant.
 
 // MARK: Keychain
 
@@ -539,7 +540,77 @@ final class SpotifyAPI {
         return items.filter { !uris.contains($0["uri"] as? String ?? "") && !bad.contains(who($0)) }
     }
 
-    func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, except: [String] = [],
+    // MARK: When it is not clear which song was meant
+
+    struct Option: Equatable {
+        let uri: String, title: String, artist: String
+    }
+    /// Ask instead of guessing (a checkbox in the settings)
+    static var asks: Bool {
+        get { UserDefaults.standard.object(forKey: "voiceAsks") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "voiceAsks") }
+    }
+
+    /// Up to three songs to choose from: they fit the phrase equally well, but different people sing them.
+    /// Empty when one of them is plainly the one. `again`: the first guess was already turned down
+    static func doubt(_ query: String, _ items: [[String: Any]], again: Bool = false) -> [Option] {
+        let all = items.filter { $0["uri"] is String }.map { (item: $0, fit: fit(query, $0)) }
+        guard let top = all.map({ $0.fit }).max() else { return [] }
+        let lead = { (i: [String: Any]) in ((i["artists"] as? [[String: Any]])?.first?["name"] as? String) ?? "" }
+        var pool: [[String: Any]]
+        if top >= 0.6 { pool = all.filter { $0.fit >= max(top - (again ? 0.15 : 0.02), 0.6) }.map { $0.item } }
+        else {
+            // Nothing sounds like the phrase: what Spotify found, as in fallback()
+            let foreign = { (i: [String: Any]) in !isCyrillic((i["name"] as? String ?? "") + lead(i)) }
+            pool = all.filter { $0.fit >= 0.35 || !isCyrillic(query) || foreign($0.item) }.map { $0.item }
+        }
+        var seen = Set<String>()
+        pool = pool.filter { seen.insert(norm(lead($0))).inserted }
+        guard pool.count > 1, let first = pool.first else { return [] }
+        if !again, top >= 0.6 {
+            let known = pool.map { $0["popularity"] as? Int ?? 0 }.sorted(by: >)
+            if known[0] >= known[1] + 20 { return [] }
+            // The one whose songs fill the answers is the one known for it
+            let share = { (n: String) in items.filter { lead($0) == n }.count }
+            let own = share(lead(first))
+            if own >= 2, own >= 2 * (pool.dropFirst().map { share(lead($0)) }.max() ?? 0) { return [] }
+        }
+        return pool.prefix(3).map { Option(uri: $0["uri"] as? String ?? "", title: $0["name"] as? String ?? "", artist: lead($0)) }
+    }
+
+    enum Pick: Equatable { case option(Int), cancel, unknown }
+
+    /// The answer to "which one?": "вторую", "Синатру", "давай Дина Мартина", "отмена"
+    static func pick(_ phrase: String, _ options: [Option]) -> Pick {
+        let filler: Set<String> = ["версию", "версия", "песню", "песня", "трек", "вариант", "включи", "поставь", "вруби", "давай", "хочу", "мне", "от", "вот",
+                                   "эту", "этот", "ту", "тот", "где", "поет", "которую", "который", "которая", "ну", "бро", "пожалуйста", "номер", "под", "же",
+                                   "the", "by", "one", "version", "song", "track", "play", "please", "number", "from", "i", "want"]
+        let said = norm(phrase).split(separator: " ").map(String.init), words = said.filter { !filler.contains($0) }
+        let has = { (starts: [String]) in (words.isEmpty ? said : words).contains { w in starts.contains { w.hasPrefix($0) } } }
+        // By name: the words that are found in one option and not in the others
+        let scores = options.map { o -> Double in
+            let there = norm(o.artist + " " + o.title).split(separator: " ").map(String.init)
+            return words.filter { $0.count > 2 }.reduce(0) { sum, w in
+                let best = there.filter { $0.count > 2 }.map { likeness(w, $0) }.max() ?? 0
+                return sum + (best >= 0.65 ? best * Double(w.count) : 0)
+            }
+        }
+        if let best = scores.max(), best > 0, scores.filter({ $0 > best - 0.5 }).count == 1,
+           best >= 0.5 * Double(words.reduce(0) { $0 + $1.count }) { return .option(scores.firstIndex(of: best)!) }
+        if words.count <= 1 {            // a number among other words may belong to a title: "Only One"
+            for (i, w) in [["перв", "1", "first"], ["втор", "2", "second"], ["трет", "3", "third"]].enumerated() where has(w) { return i < options.count ? .option(i) : .unknown }
+            for (i, w) in [["один", "одна", "one"], ["два", "две", "two"], ["три", "three"]].enumerated() where (words.isEmpty ? said : words).contains(where: w.contains) { return i < options.count ? .option(i) : .unknown }
+            if has(["последн", "last"]) { return .option(options.count - 1) }
+            if has(["люб", "неважно", "any", "whatever"]) { return .option(0) }
+            if has(["отмен", "никак", "ничего", "нет", "стоп", "хватит", "cancel", "none", "nothing", "stop"]) || said.contains("no") { return .cancel }
+        }
+        if words.count <= 4, ["не надо", "не нужно", "не включай", "never mind"].contains(where: norm(phrase).contains) { return .cancel }
+        if words.count <= 4, ["все равно", "без разницы"].contains(where: norm(phrase).contains) { return .option(0) }
+        return .unknown
+    }
+
+    /// `ask`: called instead of `done` when several songs fit the phrase equally well
+    func find(_ kind: Kind, _ query: String, mine: Bool = false, own: Bool = false, except: [String] = [], ask: (([Option]) -> Void)? = nil,
               done: @escaping (_ uri: String?, _ name: String?) -> Void) {
         if kind == .liked {
             let play = { (id: String) in done("spotify:user:\(id):collection", tr("Любимые треки")) }
@@ -584,8 +655,13 @@ final class SpotifyAPI {
                 // Names of other people's playlists say little
                 if kind == .playlist { play(items.first); return }
                 func look(_ spellings: [String], _ known: [[String: Any]]) {
-                    let best = Self.closest(query, Self.without(except, known))
-                    if let b = best, b.fit >= 0.85 || (spellings.isEmpty && b.fit >= (again ? 0.3 : 0.6)) { play(b.item); return }
+                    let left = Self.without(except, known), best = Self.closest(query, left)
+                    let sure = best.map { $0.fit >= 0.85 } ?? false
+                    if sure || spellings.isEmpty, kind == .track, let ask = ask {
+                        let options = Self.doubt(query, left, again: again)
+                        if !options.isEmpty { ask(options); return }
+                    }
+                    if let b = best, sure || (spellings.isEmpty && b.fit >= (again ? 0.3 : 0.6)) { play(b.item); return }
                     guard let next = spellings.first else { play(Self.fallback(query, items)); return }
                     self.get("/search", [URLQueryItem(name: "q", value: next), URLQueryItem(name: "type", value: type),
                                          URLQueryItem(name: "limit", value: "10")]) { j in
@@ -610,7 +686,7 @@ final class SpotifyAPI {
             if let p = self.matchMine(query, in: list.filter { !except.contains($0.uri) }) { done(p.uri, p.name) }
             else if mine && kind == .track {
                 // "my X" that is not a playlist name: search it as a playlist after all
-                self.find(.playlist, query, except: except, done: done)
+                self.find(.playlist, query, except: except, ask: ask, done: done)
             } else { search() }
         }
     }
@@ -1089,6 +1165,11 @@ final class VoiceAssistant: ObservableObject {
     @Published private(set) var transcript = ""
     @Published private(set) var status = ""      // shown in the island for a moment after a command
 
+    /// "Which one?": the songs to choose from, by voice or with a click
+    @Published private(set) var choices: [SpotifyAPI.Option] = []
+    private var choosing: (query: String, except: [String])?
+    private var choiceTimer: Timer?
+
     private let spotify: Player
     /// One of the two is in use while listening
     private var engine: AVAudioEngine?
@@ -1157,6 +1238,9 @@ final class VoiceAssistant: ObservableObject {
         if !spotify.artist.isEmpty { hints.append(spotify.artist) }
         if !spotify.album.isEmpty { hints.append(spotify.album) }
         hints += SpotifyAPI.shared.knownPlaylistNames
+        if !choices.isEmpty {
+            hints = choices.map { $0.artist } + ["первую", "вторую", "третью", "отмена"] + choices.flatMap { $0.artist.components(separatedBy: " ") }
+        }
         req.contextualStrings = Array(hints.prefix(100))
         request = req
 
@@ -1284,9 +1368,11 @@ final class VoiceAssistant: ObservableObject {
         }
         let phrase = transcript
         cleanup()
+        if phrase.isEmpty, !choices.isEmpty { choose(0); return }         // no answer: the first one
         guard !phrase.isEmpty else { Self.sound("Funk"); show(tr("Ничего не услышал")); return }
         Self.sound("Pop")                                    // heard you
         self.phrase = phrase
+        if !choices.isEmpty, answered(phrase) { return }
         let brain = ClaudeBrain.shared
         guard brain.isOn else { runLocal(phrase); return }
         // "Нет, это другой трек" is clear without the AI
@@ -1359,36 +1445,92 @@ final class VoiceAssistant: ObservableObject {
         }
     }
 
-    private func play(_ kind: SpotifyAPI.Kind, _ q: String, mine: Bool, own: Bool, except: [String], reply: String?) {
+    // MARK: "Which one?"
+
+    private func ask(_ options: [SpotifyAPI.Option], _ q: String, except: [String]) {
+        choices = options
+        choosing = (q, except)
+        remember("asked which one: " + options.map { "\($0.title) — \($0.artist)" }.joined(separator: " / "))
+        show(tr("Какую включить?"), keep: true)
+        waitForChoice()
+        start()                                              // the answer can be said at once
+    }
+
+    /// Without an answer the first one plays: a missed question should not leave the request undone
+    private func waitForChoice() {
+        choiceTimer?.invalidate()
+        choiceTimer = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            guard let self = self, !self.choices.isEmpty else { return }
+            if self.listening { self.waitForChoice() } else { self.choose(0) }
+        }
+    }
+
+    private func endChoice() {
+        choiceTimer?.invalidate(); choiceTimer = nil
+        choices = []; choosing = nil
+    }
+
+    /// Also called by a click on the island
+    func choose(_ i: Int) {
+        guard choices.indices.contains(i), let c = choosing else { return }
+        if listening { cleanup() }
+        let o = choices[i]
+        endChoice()
+        started(.track, c.query, uri: o.uri, name: "\(o.title) — \(o.artist)", mine: false, own: false, except: c.except, reply: nil)
+    }
+
+    /// Whether the phrase was the answer to the question; a new command is not
+    private func answered(_ phrase: String) -> Bool {
+        guard let c = choosing else { return false }
+        switch SpotifyAPI.pick(phrase, choices) {
+        case .option(let i): choose(i); return true
+        case .cancel: endChoice(); remember("cancelled"); show(tr("Хорошо, не включаю")); return true
+        case .unknown: break
+        }
+        endChoice()
+        let t = " " + SpotifyAPI.norm(phrase) + " "
+        if [" включи ", " поставь ", " вруби ", " запусти ", " play ", " put on "].contains(where: t.hasPrefix) { return false }
+        // Somebody who is not on the list: "Бинг Кросби"
+        play(.track, c.query + " " + SpotifyAPI.norm(phrase), mine: false, own: false, except: c.except, reply: nil, asks: false)
+        return true
+    }
+
+    private func play(_ kind: SpotifyAPI.Kind, _ q: String, mine: Bool, own: Bool, except: [String], reply: String?, asks: Bool = true) {
+        endChoice()
         let api = SpotifyAPI.shared
         guard !api.clientID.isEmpty, api.isLoggedIn else {
             show(tr("Войдите в Spotify: Настройки → Голос")); return
         }
         show(tr("Ищу: %@…", "\(q)"), keep: true)
-        api.find(kind, q, mine: mine, own: own, except: except) { [weak self] uri, name in
+        let ask = { [weak self] (o: [SpotifyAPI.Option]) in self?.ask(o, q, except: except) ?? () }
+        api.find(kind, q, mine: mine, own: own, except: except, ask: asks && SpotifyAPI.asks ? ask : nil) { [weak self] uri, name in
             guard let self = self else { return }
             guard let uri = uri else {
                 self.remember("found nothing for \(kind.rawValue) \"\(q)\"")
                 Self.sound("Funk"); self.show(except.isEmpty ? tr("Не нашёл: %@", "\(q)") : tr("Других вариантов не нашёл")); return
             }
-            self.spotify.play(uri: uri)
-            self.asked = (kind, q, mine, own, except + [uri])
-            // A bare name may have turned out to be an artist or an own playlist
-            let found = uri.split(separator: ":").dropFirst().first.flatMap { SpotifyAPI.Kind(rawValue: String($0)) } ?? kind
-            self.last = (Date(), VoiceCommand.Last(query: q, kind: found))
-            self.remember("played \(found.rawValue) \"\(name ?? q)\"")
-            let what: String
-            switch found {
-            case .album: what = tr("альбом")
-            case .playlist: what = tr("плейлист")
-            case .artist: what = tr("артиста")
-            case .track, .liked: what = ""
-            }
-            if let r = reply, !r.isEmpty, let n = name {
-                self.show(r + " · " + n, seconds: 5)
-            } else {
-                self.show((tr("Включаю ") + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
-            }
+            self.started(kind, q, uri: uri, name: name, mine: mine, own: own, except: except, reply: reply)
+        }
+    }
+
+    private func started(_ kind: SpotifyAPI.Kind, _ q: String, uri: String, name: String?, mine: Bool, own: Bool, except: [String], reply: String?) {
+        spotify.play(uri: uri)
+        asked = (kind, q, mine, own, except + [uri])
+        // A bare name may have turned out to be an artist or an own playlist
+        let found = uri.split(separator: ":").dropFirst().first.flatMap { SpotifyAPI.Kind(rawValue: String($0)) } ?? kind
+        last = (Date(), VoiceCommand.Last(query: q, kind: found))
+        remember("played \(found.rawValue) \"\(name ?? q)\"")
+        let what: String
+        switch found {
+        case .album: what = tr("альбом")
+        case .playlist: what = tr("плейлист")
+        case .artist: what = tr("артиста")
+        case .track, .liked: what = ""
+        }
+        if let r = reply, !r.isEmpty, let n = name {
+            show(r + " · " + n, seconds: 5)
+        } else {
+            show((tr("Включаю ") + what + " " + (name ?? q)).replacingOccurrences(of: "  ", with: " "))
         }
     }
 
