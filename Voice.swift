@@ -336,6 +336,34 @@ final class SpotifyAPI {
         return long == latin ? [latin] : [long, latin]
     }
 
+    // "Seven Words" is said, "7 Words" is written: numbers are compared as digits, whatever they look like
+    private static let numbers: [(String, [String])] = [
+        ("1", ["one", "один", "одна", "ван"]), ("2", ["two", "два", "две"]), ("3", ["three", "три"]), ("4", ["four", "четыре"]),
+        ("5", ["five", "пять", "файв"]), ("6", ["six", "шесть", "сикс"]), ("7", ["seven", "семь", "севен"]), ("8", ["eight", "восемь", "эйт"]),
+        ("9", ["nine", "девять", "найн"]), ("10", ["ten", "десять"]), ("11", ["eleven", "одиннадцать"]), ("12", ["twelve", "двенадцать"]),
+        ("20", ["twenty", "двадцать"]), ("100", ["hundred", "сто"]), ("1000", ["thousand", "тысяча"])]
+    private static let digit = Dictionary(numbers.flatMap { n in n.1.map { ($0, n.0) } }, uniquingKeysWith: { a, _ in a })
+
+    static func digits(_ s: String) -> String { norm(s).split(separator: " ").map { digit[String($0)] ?? String($0) }.joined(separator: " ") }
+
+    /// The same phrase with its numbers written the other way, to search for as well; nil without numbers
+    static func twin(_ query: String) -> String? {
+        let words = norm(query).split(separator: " ").map(String.init)
+        if words.contains(where: { digit[$0] != nil }) { return digits(query) }
+        let russian = isCyrillic(query)
+        let spelled = words.map { w in numbers.first { $0.0 == w }.map { $0.1[russian ? $0.1.firstIndex(where: isCyrillic) ?? 0 : 0] } ?? w }
+        return spelled == words ? nil : spelled.joined(separator: " ")
+    }
+
+    /// Both searches in turn, each song once
+    static func woven(_ a: [[String: Any]], _ b: [[String: Any]]) -> [[String: Any]] {
+        var seen = Set<String>(), out: [[String: Any]] = []
+        for i in 0..<max(a.count, b.count) {
+            for l in [a, b] where i < l.count { if let u = l[i]["uri"] as? String, seen.insert(u).inserted { out.append(l[i]) } }
+        }
+        return out
+    }
+
     static func distance(_ x: [Character], _ y: [Character]) -> Int {
         guard !x.isEmpty, !y.isEmpty else { return max(x.count, y.count) }
         var row = Array(0...y.count)
@@ -367,14 +395,14 @@ final class SpotifyAPI {
     }
 
     /// 0...1: how much of the phrase is found in the name, the artists and the album
-    static func fit(_ query: String, _ item: [String: Any]) -> Double {
-        let name = item["name"] as? String ?? ""
-        let artists = (item["artists"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? []
+    static func fit(_ phrase: String, _ item: [String: Any]) -> Double {
+        let query = digits(phrase), full = item["name"] as? String ?? "", name = digits(full)
+        let artists = (item["artists"] as? [[String: Any]])?.compactMap { ($0["name"] as? String).map(digits) } ?? []
         let lead = artists.first ?? ""
         // The whole name, alone or with the artist: the more exact, the better ("Parabola", not "Parabol")
         let asked = Array(sound(query))
         var whole = 0.0
-        let short = spoken(name)
+        let short = digits(spoken(full))
         for n in [name, name + lead, lead + name, short, short + lead, lead + short] where sameName(n, query) {
             let s = Array(sound(n))
             whole = max(whole, 1 - Double(distance(asked, s)) / Double(max(asked.count, s.count)))
@@ -669,7 +697,12 @@ final class SpotifyAPI {
                         look(Array(spellings.dropFirst()), known + more)
                     }
                 }
-                look(Self.spellings(query), items)
+                guard let other = Self.twin(query) else { look(Self.spellings(query), items); return }
+                self.get("/search", [URLQueryItem(name: "q", value: other), URLQueryItem(name: "type", value: type),
+                                     URLQueryItem(name: "limit", value: "10")]) { j in
+                    let more = ((j?[type + "s"] as? [String: Any])?["items"] as? [Any])?.compactMap { $0 as? [String: Any] } ?? []
+                    look(Self.spellings(query), Self.woven(items, more))
+                }
             }
         }
         if let (a, b) = duo {
@@ -935,7 +968,10 @@ final class ClaudeBrain {
     A bare name of a singer or band ("вруби Франк Синатра", "Rammstein") means the artist: kind artist. \
     A bare title of a well-known song means kind track. When you can't tell, kind is unclear. Write \
     names in query in their original spelling and basic form ("Франка Синатру" is "Frank Sinatra"). \
-    When the user names both a song and its artist, query has both: "Let It Snow Frank Sinatra".
+    When the user names both a song and its artist, query has both: "Let It Snow Frank Sinatra". When only a \
+    title is said and one artist is plainly the best known for it, add that artist and write the title as on \
+    the release: "включи Seven Words" is "7 Words Deftones". When several artists are equally known for it, or \
+    you are not certain, query is only the title: the app then lets the user choose.
     When the user wants any joint song of two artists ("фит Макана и Big Baby Tape", "Макан плюс Big Baby \
     Tape", "ещё один их фит"), use kind track and the query "MACAN feat Big Baby Tape": only the two names, \
     no title. The app itself picks a different joint song each time, so don't name one in reply.
