@@ -7,8 +7,8 @@ import IOKit.pwr_mgt
 // MARK: - Player on the lock screen
 //
 // While the Mac is locked: the cover on the left, the lyrics on the right, the blurred cover behind.
-// The window only shows. It takes no clicks and no keys, and the place of the password field stays
-// open, so unlocking works exactly as without it.
+// The window takes no keys, and clicks only on its own controls: the cover, the buttons, the bar and the
+// lines. The place of the password field stays open, so unlocking works exactly as without it.
 
 final class LockPrefs: ObservableObject {
     enum Background: Int, CaseIterable {
@@ -28,11 +28,13 @@ final class LockPrefs: ObservableObject {
     @Published var coverPassword = d.object(forKey: "lockCoverPassword") as? Bool ?? true { didSet { Self.d.set(coverPassword, forKey: "lockCoverPassword") } }
     /// The covers of the songs before and after beside the current one
     @Published var carousel = d.object(forKey: "lockCarousel") as? Bool ?? true { didSet { Self.d.set(carousel, forKey: "lockCarousel") } }
+    /// Buttons, the bar and the lines answer to the mouse
+    @Published var controls = d.object(forKey: "lockControls") as? Bool ?? true { didSet { Self.d.set(controls, forKey: "lockControls") } }
     @Published var keepAwake = d.bool(forKey: "lockKeepAwake") { didSet { Self.d.set(keepAwake, forKey: "lockKeepAwake") } }
 
     func reset() {
         onlyPlaying = true; background = .blur; dim = 0.35; lyrics = true; fontSize = 34
-        clock = true; coverPassword = true; keepAwake = false; carousel = true
+        clock = true; coverPassword = true; keepAwake = false; carousel = true; controls = true
     }
 }
 
@@ -55,7 +57,8 @@ struct LockView: View {
         let theme = themes.theme(title: spotify.title, artist: spotify.artist, album: spotify.album, lines: lyrics.lines)
         return GeometryReader { g in
             let w = g.size.width, h = g.size.height
-            let withText = prefs.lyrics && lyrics.state == .ready && !lyrics.lines.isEmpty
+            let hasText = prefs.lyrics && lyrics.state == .ready && !lyrics.lines.isEmpty
+            let withText = hasText && !(prefs.controls && state.textHidden)
             ZStack {
                 background
                     .overlay(Color.black.opacity(prefs.dim))
@@ -72,10 +75,14 @@ struct LockView: View {
                 PasswordRim(open: state.passwordOpen)
                     .animation(.easeInOut(duration: 0.4), value: state.passwordOpen)
                 HStack(spacing: w * 0.05) {
-                    player(cover: min(w * 0.29, h * 0.46), withText: withText)
+                    // Alone it stands right above the password: a little smaller
+                    player(cover: min(w * 0.29, h * 0.46) * (withText ? 1 : 0.9), hasText: hasText, withText: withText)
                     if withText {
-                        LinesView(lines: lyrics.lines, current: lyrics.current, style: style(theme)) { _ in }
+                        LinesView(lines: lyrics.lines, current: lyrics.current, style: style(theme), fixed: true) { line in
+                            if lyrics.synced { spotify.seek(max(line.time + (look.toVoice ? SongMap.shared.shift : 0), 0)) }
+                        }
                             .frame(width: w * 0.46, height: h * 0.64)
+                            .lockZone("lines")
                             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                                          .init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
                                                  startPoint: .top, endPoint: .bottom))
@@ -83,12 +90,14 @@ struct LockView: View {
                     }
                 }
                 .frame(width: w * 0.9, height: h * 0.66)
-                .position(x: w / 2, y: h * (prefs.clock ? 0.49 : 0.44))
+                .position(x: w / 2, y: h * (prefs.clock ? (withText ? 0.49 : 0.48) : 0.44))
                 .animation(.easeInOut(duration: 0.5), value: withText)
                 if prefs.clock { clock.position(x: w / 2, y: h * 0.10) }
-                if let t = theme, t.layer == .above, !t.particles.isEmpty { particles(t) }
+                if let t = theme, t.layer == .above, !t.particles.isEmpty { particles(t).allowsHitTesting(false) }
             }
         }
+        .coordinateSpace(name: "lock")
+        .onPreferenceChange(LockZones.self) { state.zones = $0 }
     }
 
     /// Larger and calmer than in the small window
@@ -131,9 +140,12 @@ struct LockView: View {
         }
     }
 
-    private func player(cover: CGFloat, withText: Bool) -> some View {
+    private func player(cover: CGFloat, hasText: Bool, withText: Bool) -> some View {
         VStack(spacing: cover * 0.055) {
-            CoverRow(spotify: spotify, size: cover, row: prefs.carousel, tight: withText)
+            CoverRow(spotify: spotify, size: cover, row: prefs.carousel, tight: withText) {
+                if hasText { state.textHidden.toggle() }
+            }
+            .lockZone("cover")
             VStack(spacing: 4) {
                 Text(spotify.title.isEmpty ? tr("Название песни") : spotify.title)
                     .font(.system(size: 24, weight: .bold)).foregroundColor(.white).lineLimit(1)
@@ -141,9 +153,24 @@ struct LockView: View {
                     .font(.system(size: 17, weight: .medium)).foregroundColor(.white.opacity(0.7)).lineLimit(1)
             }
             .shadow(color: .black.opacity(0.4), radius: 4)
-            ProgressBar(spotify: spotify, flow: IslandPrefs.shared.flow(spotify))
+            ProgressBar(spotify: spotify, flow: IslandPrefs.shared.flow(spotify)).lockZone("bar")
+            if prefs.controls { buttons.lockZone("buttons") }
         }
         .frame(width: cover)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 14) {
+            IconButton(symbol: "backward.fill", size: 22) { spotify.previous() }
+            IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 30) {
+                state.held = true           // paused here: the player stays, to go on with it
+                spotify.playPause()
+            }
+            .frame(width: 56)
+            IconButton(symbol: "forward.fill", size: 22) { spotify.next() }
+        }
+        .frame(height: 44)
+        .shadow(color: .black.opacity(0.4), radius: 4)
     }
 
     private var clock: some View {
@@ -171,6 +198,7 @@ struct CoverRow: View {
     let size: CGFloat
     let row: Bool
     let tight: Bool             // the lyrics stand beside it: the neighbours only peek out
+    var tap: () -> Void = {}
 
     var body: some View {
         let now = spotify.slot
@@ -189,6 +217,8 @@ struct CoverRow: View {
         }
         .frame(width: size, height: size)
         .animation(.spring(response: 0.6, dampingFraction: 0.8), value: now)
+        .allowsHitTesting(false)
+        .overlay(Button(action: tap) { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(spotify.title))
     }
 
     private func card(_ image: NSImage?) -> some View {
@@ -202,7 +232,17 @@ struct CoverRow: View {
     }
 }
 
+/// Where the controls are, in the coordinates of the window: only there does it take the mouse
+struct LockZones: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
+}
+
 private extension View {
+    func lockZone(_ name: String) -> some View {
+        background(GeometryReader { g in Color.clear.preference(key: LockZones.self, value: [name: g.frame(in: .named("lock"))]) })
+    }
+
     /// Fills whatever it is offered without asking for more
     func clippedToBounds() -> some View { Color.clear.overlay(self).clipped() }
 }
@@ -252,6 +292,13 @@ struct PasswordRim: View {
 final class LockState: ObservableObject {
     @Published var passwordOpen = true
     @Published var blurred: NSImage?
+    /// A click on the cover puts the lyrics away and the cover in the middle, another one brings them back
+    @Published var textHidden = false
+    /// Paused with the button on the lock screen
+    var held = false
+    var zones: [String: CGRect] = [:]
+
+    func controls(at p: CGPoint) -> Bool { zones.values.contains { $0.insetBy(dx: -6, dy: -6).contains(p) } }
     private var source: NSImage?
 
     /// A small blurred copy of the cover, made once per track; the system only stretches it
@@ -356,7 +403,7 @@ final class LockScreen {
 
     private func sync() {
         let trial = trialEnds.map { $0 > Date() } ?? false
-        let want = trial || (locked && prefs.enabled && spotify.hasTrack && (spotify.playing || !prefs.onlyPlaying))
+        let want = trial || (locked && prefs.enabled && spotify.hasTrack && (spotify.playing || !prefs.onlyPlaying || state.held))
         if want {
             state.update(spotify.artwork)
             if !shown { show() }
@@ -378,11 +425,11 @@ final class LockScreen {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
-        p.ignoresMouseEvents = true             // everything goes to the lock screen below
+        p.ignoresMouseEvents = true             // everything goes to the lock screen below; see followMouse
         p.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         p.isReleasedWhenClosed = false
-        p.contentView = NSHostingView(rootView: LockView(spotify: spotify, lyrics: lyrics, state: state))
+        p.contentView = IslandHostingView(rootView: LockView(spotify: spotify, lyrics: lyrics, state: state))
         p.setFrame(screen.frame, display: true)
         p.alphaValue = 0
         p.orderFrontRegardless()
@@ -391,13 +438,14 @@ final class LockScreen {
         panel = p
         state.passwordOpen = true
         cardUntil = Date().addingTimeInterval(4)
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     private func hide() {
         shown = false
         trialEnds = nil
         followed = nil; ahead = nil
+        state.held = false; state.zones = [:]
         timer?.invalidate(); timer = nil
         lyrics.follow(spotify, active: false)
         keepAwake(false)
@@ -415,11 +463,20 @@ final class LockScreen {
             sync()
         }
         guard shown else { return }
+        followMouse()
         // How long ago the mouse or a key was touched; which key is neither known nor asked
         let idle = [CGEventType.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]
             .map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
         let open = !prefs.coverPassword || idle < 6 || Date() < cardUntil
         if state.passwordOpen != open { state.passwordOpen = open }
+    }
+
+    /// The window takes the mouse only while it is over a control; everywhere else clicks reach macOS
+    private func followMouse() {
+        guard let p = panel, NSEvent.pressedMouseButtons == 0 else { return }       // not in the middle of a drag
+        let m = NSEvent.mouseLocation
+        let over = prefs.controls && state.controls(at: CGPoint(x: m.x - p.frame.minX, y: p.frame.maxY - m.y))
+        if p.ignoresMouseEvents == over { p.ignoresMouseEvents = !over }
     }
 
     private func keepAwake(_ on: Bool) {
@@ -457,7 +514,7 @@ struct LockPage: View {
                 .frame(width: Self.size.width * Self.scale, height: Self.size.height * Self.scale)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .allowsHitTesting(false)
-            Text(tr("Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Клики и пароль проходят сквозь него."))
+            Text(tr("Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Пароль вводится как обычно."))
                 .font(.system(size: 11)).foregroundColor(.secondary)
             Toggle(tr("Показывать на экране блокировки"), isOn: $prefs.enabled)
             Button(tr("Показать на весь экран на 6 секунд"), action: tryOut)
@@ -470,6 +527,11 @@ struct LockPage: View {
             Toggle(tr("Текст песни справа"), isOn: $prefs.lyrics)
             if prefs.lyrics {
                 row(tr("Размер текста")) { Slider(value: $prefs.fontSize, in: 20...60).frame(width: 200); Text("\(Int(prefs.fontSize)) pt") }
+            }
+            Toggle(tr("Управлять музыкой мышью"), isOn: $prefs.controls)
+            if prefs.controls {
+                Text(tr("Кнопки под обложкой, перемотка, нажатие на строку. Нажатие на обложку убирает и возвращает текст. Нажимать сможет любой, кто подойдёт к Mac."))
+                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Toggle(tr("Соседние обложки каруселью"), isOn: $prefs.carousel)
             if prefs.carousel, !SpotifyAPI.queueAllowed {

@@ -25,11 +25,15 @@ struct LinesView: NSViewRepresentable {
     let lines: [Lyrics.Line]
     let current: Int
     let style: LineStyle
+    /// On the lock screen: the window can't be dragged and pinching changes nothing; after scrolling the
+    /// lines glide back by themselves once the mouse has rested
+    var fixed = false
     let onTap: (Lyrics.Line) -> Void
 
     func makeNSView(context: Context) -> LinesNSView { LinesNSView(frame: .zero) }
     func updateNSView(_ v: LinesNSView, context: Context) {
         v.onTap = onTap
+        v.fixed = fixed
         v.set(lines: lines, current: current, style: style)
     }
 }
@@ -48,6 +52,9 @@ final class LinesNSView: NSView {
     }
 
     var onTap: ((Lyrics.Line) -> Void)?
+    var fixed = false
+    private var goBack: Timer?
+    static let rest: TimeInterval = 6
     private var lines: [Lyrics.Line] = []
     private var current = -1
     private var style: LineStyle?
@@ -112,12 +119,12 @@ final class LinesNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
-        guard window != nil else { return }
+        guard window != nil else { goBack?.invalidate(); goBack = nil; return }
         observer = NotificationCenter.default.addObserver(forName: Self.resized, object: nil, queue: .main) { [weak self] _ in
             self?.build(keepOffset: true)
         }
     }
-    deinit { if let o = observer { NotificationCenter.default.removeObserver(o) } }
+    deinit { goBack?.invalidate(); if let o = observer { NotificationCenter.default.removeObserver(o) } }
 
     // MARK: Building
 
@@ -166,7 +173,7 @@ final class LinesNSView: NSView {
         }
         // The line being sung in the middle; after scrolling by hand it is left alone for a while
         let old = offset
-        if scroll, s.synced, items.indices.contains(current), Date().timeIntervalSince(scrolledAt) > 4 {
+        if scroll, s.synced, items.indices.contains(current), Date().timeIntervalSince(scrolledAt) > (goBack == nil ? 4 : .infinity) {
             let i = items[current]
             offset = i.y + i.layout.size.height / 2 - bounds.height / 2
         }
@@ -243,11 +250,27 @@ final class LinesNSView: NSView {
         offset = min(max(offset - e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 10), low), max(limit, low))
         scrolledAt = Date()
         apply(animated: false, scroll: false)
+        if fixed, goBack == nil {
+            goBack = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.returnIfRested() }
+        }
+    }
+
+    private func returnIfRested() {
+        let mouse = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
+        guard min(mouse, Date().timeIntervalSince(scrolledAt)) >= Self.rest else { return }
+        returnNow()
+    }
+
+    private func returnNow() {
+        goBack?.invalidate(); goBack = nil
+        scrolledAt = .distantPast
+        apply(animated: true, scroll: true)
     }
 
     /// Pinching changes the size of the text
     private var pinch: CGFloat = 0
     override func magnify(with e: NSEvent) {
+        if fixed { return }
         if e.phase == .began { pinch = CGFloat(LyricsPrefs.shared.fontSize) }
         pinch = min(max(pinch * (1 + e.magnification), 12), 48)
         let size = Double(pinch.rounded())
@@ -259,10 +282,11 @@ final class LinesNSView: NSView {
         let start = e.locationInWindow
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp { break }
-            if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) > 4 { window?.performDrag(with: e); return }
+            if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) > 4 { if !fixed { window?.performDrag(with: e) }; return }
         }
         let y = convert(start, from: nil).y + offset
         if let i = items.first(where: { y >= $0.y && y <= $0.y + $0.layout.size.height }) {
+            goBack?.invalidate(); goBack = nil
             scrolledAt = .distantPast
             onTap?(i.line)
         }

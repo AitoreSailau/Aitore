@@ -130,9 +130,11 @@ private let english: [String: String] = [
 
     // Lock screen
     "Размытая обложка": "Blurred cover", "Сплошной цвет": "Solid color", "Градиент из цветов обложки": "Gradient of the cover colors", "Караоке на экране блокировки": "Lyrics on the lock screen",
-    "Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Клики и пароль проходят сквозь него.": "Appears by itself when the Mac is locked (⌃⌘Q) and music plays. Clicks and your password pass through it.",
+    "Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Пароль вводится как обычно.": "Appears by itself when the Mac is locked (⌃⌘Q) and music plays. Your password is typed as usual.",
     "Показывать на экране блокировки": "Show on the lock screen", "Показать на весь экран на 6 секунд": "Show full screen for 6 seconds", "Фон": "Background", "Затемнение фона": "Background dimming",
     "Текст песни справа": "Lyrics on the right", "Часы и дата": "Clock and date",
+    "Управлять музыкой мышью": "Control the music with the mouse",
+    "Кнопки под обложкой, перемотка, нажатие на строку. Нажатие на обложку убирает и возвращает текст. Нажимать сможет любой, кто подойдёт к Mac.": "Buttons under the cover, seeking, clicks on a line. A click on the cover hides the lyrics and brings them back. Anyone at the Mac can use them.",
     "Соседние обложки каруселью": "Neighbouring covers as a carousel",
     "Видны уже сыгравшие песни. Чтобы видеть и следующую, выйдите из Spotify в разделе «Голос» и войдите снова.": "Songs already played are shown. To see the next one too, log out of Spotify in the “Voice” section and log in again.",
     "Скрывать, когда музыка на паузе": "Hide when the music is paused",
