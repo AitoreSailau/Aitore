@@ -96,6 +96,7 @@ private let english: [String: String] = [
     "Какую включить?": "Which one?", "Какую включить? Скажите или нажмите": "Which one? Say it or click", "Хорошо, не включаю": "OK, never mind",
     "Переспрашивать, если не ясно, какой трек нужен": "Ask when it isn't clear which song you mean",
     "На островке появятся варианты, и сразу включится микрофон: скажите «вторую»,\nназовите исполнителя или нажмите. Без ответа включится первый.": "The island shows the options and the microphone turns on at once: say “the second one”,\nname the artist or click. Without an answer the first one plays.",
+    "Громкость": "Volume",
     "Кнопки": "Buttons", "Размер кнопок": "Button size", "Слева": "Left", "Справа": "Right", "Скрыта": "Hidden",
     "Лайк": "Like", "Текст песни (TT)": "Lyrics (TT)", "Микрофон": "Microphone", "Перемешать": "Shuffle", "Повтор": "Repeat",
     "Слушаю…": "Listening…", "Название песни": "Song title", "Исполнитель": "Artist", "Голосовая команда: «включи альбом …»": "Voice command: “play the album …”", "Открыть в %@": "Open in %@",

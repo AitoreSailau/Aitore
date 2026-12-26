@@ -42,7 +42,7 @@ var island: IslandController?
 
 /// Buttons around the transport controls; the user chooses the side of each one
 enum IslandButton: String, CaseIterable {
-    case like, lyrics, voice, shuffle, loop
+    case like, lyrics, voice, shuffle, loop, volume
     enum Side: Int, CaseIterable {
         case left, right, hidden
         var title: String { [tr("Слева"), tr("Справа"), tr("Скрыта")][rawValue] }
@@ -54,9 +54,10 @@ enum IslandButton: String, CaseIterable {
         case .voice: return tr("Микрофон")
         case .shuffle: return tr("Перемешать")
         case .loop: return tr("Повтор")
+        case .volume: return tr("Громкость")
         }
     }
-    var defaultSide: Side { self == .shuffle || self == .loop ? .right : .left }
+    var defaultSide: Side { self == .shuffle || self == .loop || self == .volume ? .right : .left }
 }
 
 /// Colour of the line of the song under the buttons
@@ -927,6 +928,40 @@ struct ProgressBar: View {
     }
 }
 
+/// Slides out next to its button, over the other buttons of that side
+struct VolumeSlider: View {
+    @ObservedObject var spotify: Player
+    @Binding var value: Double          // 0...1
+    var flow: FlowStyle?
+    let used: () -> Void
+    @State private var sentAt = Date.distantPast
+
+    var body: some View {
+        GeometryReader { g in
+            let room = max(g.size.width - 12, 1), x = room * CGFloat(value)
+            ZStack(alignment: .leading) {
+                Capsule().fill(spotify.accent.opacity(0.22)).frame(height: 5)
+                Group { if let f = flow { FlowView(style: f).clipShape(Capsule()) } else { Capsule().fill(spotify.accent) } }
+                    .frame(width: x + 6, height: 5)
+                Circle().fill(Color.white).frame(width: 12, height: 12).offset(x: x)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { d in
+                    value = Double(min(max((d.location.x - 6) / room, 0), 1))
+                    used()
+                    // The player is told a few times a second, not for every pixel
+                    if Date().timeIntervalSince(sentAt) > 0.1 { sentAt = Date(); send() }
+                }
+                .onEnded { _ in send(); used() })
+        }
+        .help("\(Int((value * 100).rounded())) %")
+    }
+
+    private func send() { spotify.setVolume(Int((value * 100).rounded())) }
+}
+
 /// The line being sung. A view of its own, so that a new line redraws only itself
 struct IslandLine: View {
     @ObservedObject var lyrics: Lyrics
@@ -973,6 +1008,36 @@ struct IslandView: View {
     let notch: CGSize
     /// Set in the settings: always shows this state, with sample text when nothing is playing
     var example: Bool?
+    /// The volume slider is out; it goes back in by itself
+    @State var volumeOpen = false
+    @State var volume = 0.5
+    @State private var volumeUsed = 0
+
+    private func toggleVolume() {
+        if !volumeOpen {
+            guard let v = spotify.volume else { return }
+            volume = Double(v) / 100
+        }
+        volumeOpen.toggle()
+        volumeUsed += 1
+    }
+
+    /// As much as fits between the transport and the button
+    private var volumeWidth: CGFloat {
+        let s = prefs.scale, side = (prefs.expandedSize(notch: notch).width - 40 - 114 * s - 20) / 2
+        return min(max(side - 34 * s - 12, 36), 96)
+    }
+
+    @ViewBuilder private func buttons(_ side: IslandButton.Side) -> some View {
+        if volumeOpen, shown(side).contains(.volume) {
+            let slider = VolumeSlider(spotify: spotify, value: $volume, flow: prefs.flow(spotify)) { volumeUsed += 1 }
+                .frame(width: volumeWidth, height: 28 * prefs.scale)
+                .transition(.scale(scale: 0.4, anchor: side == .right ? .trailing : .leading).combined(with: .opacity))
+            if side == .right { slider; button(.volume) } else { button(.volume); slider }
+        } else {
+            ForEach(shown(side), id: \.self) { button($0) }
+        }
+    }
 
     private var isExpanded: Bool { example ?? model.expanded }
     private var title: String { example != nil && spotify.title.isEmpty ? tr("Название песни") : spotify.title }
@@ -1005,6 +1070,12 @@ struct IslandView: View {
         .animation(.spring(response: 0.38, dampingFraction: 0.85), value: showsLine)
         .animation(.spring(response: 0.38, dampingFraction: 0.85), value: voice.choices)
         .animation(.easeOut(duration: 0.7), value: model.dress.snow)
+        .onChange(of: isExpanded) { _ in volumeOpen = false }
+        .task(id: volumeUsed) {
+            guard volumeOpen else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { volumeOpen = false }
+        }
     }
 
     /// New cover and text slide in from the side the music moved to, the old ones slide out the other way
@@ -1074,6 +1145,10 @@ struct IslandView: View {
             IconButton(symbol: "shuffle", size: 13, tint: spotify.shuffling ? on : off, scale: s, flow: f, phase: phase, dim: spotify.shuffling ? 1 : 0.4) { spotify.toggleShuffle() }
         case .loop:
             IconButton(symbol: "repeat", size: 13, tint: spotify.repeating ? on : off, scale: s, flow: f, phase: phase, dim: spotify.repeating ? 1 : 0.4) { spotify.toggleRepeat() }
+        case .volume:
+            IconButton(symbol: !volumeOpen ? "speaker.wave.2.fill" : volume < 0.005 ? "speaker.slash.fill" : volume < 0.34 ? "speaker.wave.1.fill" : volume < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill",
+                       size: 13, tint: volumeOpen ? on : off, scale: s, flow: f, phase: phase, dim: volumeOpen ? 1 : 0.4) { toggleVolume() }
+                .help(tr("Громкость"))
         }
     }
 
@@ -1121,10 +1196,11 @@ struct IslandView: View {
             // The transport sits exactly in the middle, whatever is on the sides
             ZStack {
                 HStack(spacing: 2) {
-                    ForEach(shown(.left), id: \.self) { button($0) }
+                    buttons(.left)
                     Spacer()
-                    ForEach(shown(.right), id: \.self) { button($0) }
+                    buttons(.right)
                 }
+                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: volumeOpen)
                 HStack(spacing: 10) {
                     IconButton(symbol: "backward.fill", size: 17, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.35) { spotify.previous() }
                     IconButton(symbol: spotify.playing ? "pause.fill" : "play.fill", size: 22, tint: spotify.accent, scale: s, flow: prefs.flow(spotify), phase: 0.45) {

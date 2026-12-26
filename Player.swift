@@ -570,6 +570,20 @@ final class Player: ObservableObject {
         run("tell application \"Spotify\" to play track \"\(uri)\"", in: .spotify)
     }
 
+    /// The volume of the player itself, 0...100; nil: this player has none we can reach
+    var volume: Int? {
+        if let (_, v) = ducked { return v }
+        guard source.hasExtras else { return nil }
+        return run("tell application \"\(source == .music ? "Music" : "Spotify")\" to (sound volume as text)", in: source).flatMap { Int($0) }
+    }
+
+    func setVolume(_ v: Int) {
+        guard source.hasExtras else { return }
+        let v = min(max(v, 0), 100)
+        if let (s, _) = ducked { ducked = (s, v); return }        // takes effect when the assistant has heard enough
+        run("tell application \"\(source == .music ? "Music" : "Spotify")\" to set sound volume to \(v)", in: source)
+    }
+
     /// Music is turned down while the voice assistant listens, so the microphone hears the voice, not the song
     private var ducked: (PlayerSource, Int)?
     func duck(_ on: Bool) {
