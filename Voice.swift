@@ -350,6 +350,21 @@ final class SpotifyAPI {
         return row[y.count]
     }
 
+    /// The title as people say it: "Bohemian Rhapsody - Remastered 2011" and "Let It Snow! Let It Snow! Let It
+    /// Snow! (with …)" lost to little-known songs called exactly that. A remix or a live version stays what it is
+    static func spoken(_ name: String) -> String {
+        var s = name
+        if let r = name.range(of: "\\s*[(\\[].*$|\\s+-\\s.*$", options: .regularExpression), r.lowerBound > name.startIndex,
+           norm(String(name[r])).range(of: "\\b(live|remix|mix|karaoke|cover|instrumental|sped|slowed|nightcore|acoustic|reprise|demo|tribute|originally|famous|style|кавер|ремикс|караоке|минус|концерт)", options: .regularExpression) == nil {
+            s = String(name[..<r.lowerBound])
+        }
+        let w = norm(s).split(separator: " ")
+        for n in 1..<max(w.count / 2 + 1, 1) where n > 1 && w.count % n == 0 && w.indices.allSatisfy({ w[$0] == w[$0 % n] }) {
+            return w[..<n].joined(separator: " ")            // one word twice is a title of its own: "Bye Bye"
+        }
+        return s
+    }
+
     /// 0...1: how much of the phrase is found in the name, the artists and the album
     static func fit(_ query: String, _ item: [String: Any]) -> Double {
         let name = item["name"] as? String ?? ""
@@ -358,7 +373,8 @@ final class SpotifyAPI {
         // The whole name, alone or with the artist: the more exact, the better ("Parabola", not "Parabol")
         let asked = Array(sound(query))
         var whole = 0.0
-        for n in [name, name + lead, lead + name] where sameName(n, query) {
+        let short = spoken(name)
+        for n in [name, name + lead, lead + name, short, short + lead, lead + short] where sameName(n, query) {
             let s = Array(sound(n))
             whole = max(whole, 1 - Double(distance(asked, s)) / Double(max(asked.count, s.count)))
         }
@@ -379,14 +395,14 @@ final class SpotifyAPI {
         return all > 0 ? 0.97 * sum / all : 0
     }
 
-    /// The answer closest to the phrase, of equally close ones the first
+    /// The answer closest to the phrase; of equally close ones the first, unless another is far better known
     static func closest(_ query: String, _ items: [[String: Any]]) -> (item: [String: Any], fit: Double)? {
-        var best: (item: [String: Any], fit: Double)?
-        for i in items where i["uri"] is String {
-            let f = fit(query, i)
-            if f > (best?.fit ?? -1) + 0.01 { best = (i, f) }
-        }
-        return best
+        let all = items.filter { $0["uri"] is String }.map { (item: $0, fit: fit(query, $0)) }
+        guard let top = all.map({ $0.fit }).max() else { return nil }
+        let pool = all.filter { $0.fit >= top - 0.01 }
+        let known = { (i: [String: Any]) in i["popularity"] as? Int ?? 0 }
+        guard let first = pool.first, let star = pool.max(by: { known($0.item) < known($1.item) }) else { return nil }
+        return known(star.item) >= known(first.item) + 20 ? star : first
     }
 
     /// When nothing sounds like the phrase: Spotify's first answer, unless it is plainly another song. It knows
@@ -842,7 +858,8 @@ final class ClaudeBrain {
     query. For other actions set kind to track, query to "" and mine to false.
     A bare name of a singer or band ("вруби Франк Синатра", "Rammstein") means the artist: kind artist. \
     A bare title of a well-known song means kind track. When you can't tell, kind is unclear. Write \
-    names in query in their original spelling and basic form ("Франка Синатру" is "Frank Sinatra").
+    names in query in their original spelling and basic form ("Франка Синатру" is "Frank Sinatra"). \
+    When the user names both a song and its artist, query has both: "Let It Snow Frank Sinatra".
     When the user wants any joint song of two artists ("фит Макана и Big Baby Tape", "Макан плюс Big Baby \
     Tape", "ещё один их фит"), use kind track and the query "MACAN feat Big Baby Tape": only the two names, \
     no title. The app itself picks a different joint song each time, so don't name one in reply.
