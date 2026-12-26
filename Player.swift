@@ -110,6 +110,12 @@ final class Player: ObservableObject {
     @Published private(set) var forward = true            // direction of the change animation
     @Published private(set) var album = ""
 
+    /// The covers around the current one for the row on the lock screen: `slot` is the current place,
+    /// the one before it holds the song played before, the one after it the next song when it is known
+    struct Cover { var id: String; var image: NSImage? }
+    @Published private(set) var covers: [Int: Cover] = [:]
+    @Published private(set) var slot = 0
+
     private var pendingID = ""
     private var pendingAlbum = ""
     private var commitTimer: Timer?
@@ -183,7 +189,7 @@ final class Player: ObservableObject {
 
     private func clear() {
         running = false; playing = false; title = ""; artist = ""; album = ""; duration = 0
-        artwork = nil; trackID = ""; pendingID = ""; position = 0
+        artwork = nil; trackID = ""; pendingID = ""; position = 0; covers = [:]
     }
 
     // MARK: Reading
@@ -246,6 +252,7 @@ final class Player: ObservableObject {
             album = pendingAlbum
             likedPressed = r.liked ?? false
             artwork = image
+            turn(to: id, image)
             if let c = colors { setColors(c) }
             trackKey += 1
         }
@@ -253,7 +260,43 @@ final class Player: ObservableObject {
     }
 
     private func show(_ i: NSImage, _ c: [NSColor]) {
-        withAnimation(.easeInOut(duration: 0.35)) { artwork = i; setColors(c) }
+        withAnimation(.easeInOut(duration: 0.35)) { artwork = i; covers[slot]?.image = i; setColors(c) }
+    }
+
+    /// Moves the row of covers by one: back when the song before it returns, forward otherwise
+    private func turn(to id: String, _ image: NSImage?) {
+        let (s, c) = Self.turned(covers, slot, to: id, image)
+        covers = c; slot = s
+    }
+
+    static func turned(_ covers: [Int: Cover], _ slot: Int, to id: String, _ image: NSImage?) -> (Int, [Int: Cover]) {
+        var c = covers, s = slot
+        if c[s + 1]?.id != id, c[s - 1]?.id == id { s -= 1 } else {
+            if c[s + 1]?.id != id { c = c.filter { $0.key <= s } }      // something else was to come
+            s += 1
+        }
+        c[s] = Cover(id: id, image: image ?? (c[s]?.id == id ? c[s]?.image : nil))
+        return (s, c.filter { abs($0.key - s) <= 2 })
+    }
+
+    /// Asks Spotify for the next song, to show its cover beside the current one
+    func lookAhead(retry: Bool = true) {
+        guard source == .spotify, SpotifyAPI.queueAllowed, !currentURI.isEmpty else { return }
+        let id = trackID, uri = currentURI
+        SpotifyAPI.shared.next(after: uri) { [weak self] next, url in
+            guard let self = self, self.trackID == id, self.pendingID.isEmpty else { return }
+            guard let next = next, let url = url else {
+                // Spotify's server learns of a new song a little later than we do
+                if retry { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in if self?.trackID == id { self?.lookAhead(retry: false) } } }
+                return
+            }
+            let nextID = PlayerSource.spotify.bundleID + "|" + next
+            if self.covers[self.slot + 1]?.id == nextID { return }
+            self.loadArtwork(url) { [weak self] img, _ in
+                guard let self = self, self.trackID == id, let img = img else { return }
+                withAnimation(.easeInOut(duration: 0.35)) { self.covers[self.slot + 1] = Cover(id: nextID, image: img) }
+            }
+        }
     }
 
     // MARK: Artwork

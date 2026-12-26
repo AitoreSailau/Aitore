@@ -81,6 +81,7 @@ final class SpotifyAPI {
     private var listener: NWListener?
 
     func logout() {
+        Self.queueAllowed = false
         refreshToken = nil
         accessToken = nil
         onChange?()
@@ -100,7 +101,7 @@ final class SpotifyAPI {
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "state", value: state),
-            URLQueryItem(name: "scope", value: "playlist-read-private playlist-read-collaborative"),
+            URLQueryItem(name: "scope", value: "playlist-read-private playlist-read-collaborative user-read-playback-state user-read-currently-playing"),
         ]
         guard startListener() else { lastError = tr("порт %@ занят", "\(Self.port)"); onChange?(); return }
         NSWorkspace.shared.open(c.url!)
@@ -171,6 +172,7 @@ final class SpotifyAPI {
                 }
                 self.accessToken = access
                 self.accessExpiry = Date().addingTimeInterval(Double(json?["expires_in"] as? Int ?? 3600) - 60)
+                if let s = json?["scope"] as? String { Self.queueAllowed = s.contains("user-read-playback-state") }
                 if let r = json?["refresh_token"] as? String { self.refreshToken = r }
                 self.lastError = nil
                 self.onChange?()
@@ -197,6 +199,28 @@ final class SpotifyAPI {
                 DispatchQueue.main.async { done(json) }
             }.resume()
         }
+    }
+
+    /// Whether this login may see what plays next; logins made before the row of covers may not
+    static var queueAllowed: Bool {
+        get { UserDefaults.standard.bool(forKey: "spotifyQueue") }
+        set { UserDefaults.standard.set(newValue, forKey: "spotifyQueue") }
+    }
+
+    /// The song after `uri` and its cover; nothing while Spotify still reports another current song
+    func next(after uri: String, done: @escaping (_ uri: String?, _ cover: String?) -> Void) {
+        get("/me/player/queue", []) { j in
+            let n = Self.next(in: j, after: uri)
+            done(n?.uri, n?.cover)
+        }
+    }
+
+    static func next(in j: [String: Any]?, after uri: String) -> (uri: String, cover: String)? {
+        guard (j?["currently_playing"] as? [String: Any])?["uri"] as? String == uri,
+              let n = (j?["queue"] as? [[String: Any]])?.first, let u = n["uri"] as? String,
+              let images = (n["album"] as? [String: Any])?["images"] as? [[String: Any]],
+              let cover = images.first?["url"] as? String else { return nil }
+        return (u, cover)
     }
 
     enum Kind: String { case track, album, playlist, artist, liked }
