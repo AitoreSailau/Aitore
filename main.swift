@@ -955,10 +955,14 @@ final class SettingsWindow {
         }
         // Read from the system: it can be changed in its own settings too
         let startup: [NSView] = Startup.supported ? [checkbox(tr("Открывать при входе в систему"), Startup.isOn) { Startup.set($0) }] : []
+        let counted: [NSView] = Counter.address.isEmpty ? [] : [
+            checkbox(tr("Считать меня среди тех, кто пользуется Aitore"), Counter.isOn) { Counter.isOn = $0 },
+            note(tr("Раз в 10 минут отправляется случайный номер, придуманный на этом Mac.\nНи имени, ни музыки, ни чего-либо ещё.")),
+        ]
         let languagePage = page([
             labelRow(tr("Язык приложения"), lang),
             note(tr("Голосовые команды тоже распознаются на выбранном языке.")),
-        ] + startup + [
+        ] + startup + counted + [
             note(tr("Версия %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")),
         ])
 
@@ -1071,6 +1075,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         zoomMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.magnify, .smartMagnify]) { handleZoom($0) }
 
         island = IslandController()
+        Counter.shared.start()
 
         startTap()
         refreshKeysItem()

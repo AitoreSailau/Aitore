@@ -163,6 +163,12 @@ private let english: [String: String] = [
     "Это пока работает только со Spotify": "This works only with Spotify for now", "Сначала включите какой-нибудь трек": "Play a track first", "Ищу другой трек из альбома…": "Looking for another track from the album…", "Ищу другой трек…": "Looking for another track…",
     "Не нашёл другого трека": "No other track found", "Включаю ": "Playing ", "другой трек": "another track", "Ищу: %@…": "Searching: %@…", "Не нашёл: %@": "Not found: %@", "Других вариантов не нашёл": "No other matches found", "альбом": "the album", "плейлист": "the playlist", "артиста": "the artist",
 
+    // Counter
+    "%@ сейчас": "%@ now", "%@ всего": "%@ in all",
+    "Сколько людей пользуются Aitore сейчас и сколько всего. Каждый считается один раз, обновления не прибавляются.": "How many people use Aitore now and how many in all. Everybody counts once, updates add nothing.",
+    "Считать меня среди тех, кто пользуется Aitore": "Count me among those who use Aitore",
+    "Раз в 10 минут отправляется случайный номер, придуманный на этом Mac.\nНи имени, ни музыки, ни чего-либо ещё.": "Every 10 minutes a random number made up on this Mac is sent.\nNo name, no music, nothing else.",
+
     // Support
     "QR-код: ": "QR code: ", "Скопировано ✓": "Copied ✓", "Скопировать": "Copy", "Открыть": "Open",
     "Aitore бесплатный, и все функции открыты сразу. Если он вам нравится, можно поддержать его развитие. Спасибо!": "Aitore is free, with every feature included. If you like it, you can support its development. Thank you!",

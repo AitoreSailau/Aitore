@@ -59,6 +59,9 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
         }
         sideScroll.translatesAutoresizingMaskIntoConstraints = false
         side.addSubview(sideScroll)
+        let counter = CounterLine()
+        counter.translatesAutoresizingMaskIntoConstraints = false
+        side.addSubview(counter)
         NSLayoutConstraint.activate([
             side.leadingAnchor.constraint(equalTo: leadingAnchor),
             side.topAnchor.constraint(equalTo: topAnchor),
@@ -67,7 +70,11 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
             sideScroll.leadingAnchor.constraint(equalTo: side.leadingAnchor),
             sideScroll.trailingAnchor.constraint(equalTo: side.trailingAnchor),
             sideScroll.topAnchor.constraint(equalTo: side.topAnchor, constant: 38),     // below the window buttons
-            sideScroll.bottomAnchor.constraint(equalTo: side.bottomAnchor),
+            sideScroll.bottomAnchor.constraint(equalTo: counter.topAnchor),
+            counter.leadingAnchor.constraint(equalTo: side.leadingAnchor),
+            counter.trailingAnchor.constraint(equalTo: side.trailingAnchor),
+            counter.bottomAnchor.constraint(equalTo: side.bottomAnchor),
+            counter.heightAnchor.constraint(equalToConstant: 34),
             line.leadingAnchor.constraint(equalTo: side.trailingAnchor),
             line.topAnchor.constraint(equalTo: topAnchor),
             line.bottomAnchor.constraint(equalTo: bottomAnchor),
