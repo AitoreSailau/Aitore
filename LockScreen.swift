@@ -120,7 +120,7 @@ struct LockView: View {
                          current: rainbow || own != nil || !look.accentLine ? nil : tint(spotify.palette[0], 0.72),
                          past: 0.32, next: 0.5, glow: look.glow,
                          glowColor: rainbow ? nil : color(theme?.glowColor) ?? tint(spotify.palette[0], 0.45), edge: 0.5,
-                         fonts: look.fonts, genre: lyrics.genre)
+                         face: SongFont.resolve(look.font, genre: lyrics.genre))
     }
 
     @ViewBuilder private var background: some View {
@@ -502,7 +502,7 @@ struct LockPage: View {
     private static let size = CGSize(width: 1470, height: 956), scale: CGFloat = 540 / 1470
 
     private func row<V: View>(_ title: String, @ViewBuilder _ v: () -> V) -> some View {
-        HStack { Text(title).frame(width: 170, alignment: .leading); v() }
+        HStack { Text(title).frame(width: 200, alignment: .leading); v() }
     }
 
     var body: some View {
@@ -516,37 +516,37 @@ struct LockPage: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .allowsHitTesting(false)
             Text(tr("Появляется сам, когда Mac заблокирован (⌃⌘Q) и играет музыка. Пароль вводится как обычно."))
-                .font(.system(size: 11)).foregroundColor(.secondary)
+                .journalNote()
             Toggle(tr("Показывать на экране блокировки"), isOn: $prefs.enabled)
             Button(tr("Показать на весь экран на 6 секунд"), action: tryOut)
-            Divider()
+            Rectangle().fill(Glow.cream.opacity(0.16)).frame(height: 1).padding(.vertical, 6)
             row(tr("Фон")) {
-                Picker("", selection: $prefs.background) { ForEach(LockPrefs.Background.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    .labelsHidden().frame(width: 240)
+                JPicker(chosen: $prefs.background, items: LockPrefs.Background.allCases.map { ($0, $0.title) })
             }
-            row(tr("Затемнение фона")) { Slider(value: $prefs.dim, in: 0...0.8).frame(width: 200) }
+            row(tr("Затемнение фона")) { JSlider(value: $prefs.dim, in: 0...0.8).frame(width: 200) }
             Toggle(tr("Текст песни справа"), isOn: $prefs.lyrics)
             if prefs.lyrics {
-                row(tr("Размер текста")) { Slider(value: $prefs.fontSize, in: 20...60).frame(width: 200); Text("\(Int(prefs.fontSize)) pt") }
+                row(tr("Размер текста")) { JSlider(value: $prefs.fontSize, in: 20...60).frame(width: 200); Text("\(Int(prefs.fontSize)) pt") }
             }
             Toggle(tr("Управлять музыкой мышью"), isOn: $prefs.controls)
             if prefs.controls {
                 Text(tr("Кнопки под обложкой, перемотка, нажатие на строку. Нажатие на обложку убирает и возвращает текст. Нажимать сможет любой, кто подойдёт к Mac."))
-                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .journalNote().fixedSize(horizontal: false, vertical: true)
             }
             Toggle(tr("Соседние обложки каруселью"), isOn: $prefs.carousel)
             if prefs.carousel, !SpotifyAPI.queueAllowed {
                 Text(tr("Видны уже сыгравшие песни. Чтобы видеть и следующую, выйдите из Spotify в разделе «Голос» и войдите снова."))
-                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .journalNote().fixedSize(horizontal: false, vertical: true)
             }
             Toggle(tr("Часы и дата"), isOn: $prefs.clock)
-            Divider()
+            Rectangle().fill(Glow.cream.opacity(0.16)).frame(height: 1).padding(.vertical, 6)
             Toggle(tr("Скрывать, когда музыка на паузе"), isOn: $prefs.onlyPlaying)
             Toggle(tr("Показывать место пароля, только когда тронешь мышь или клавиатуру"), isOn: $prefs.coverPassword)
             Toggle(tr("Не гасить экран, пока играет музыка (сильнее расходует батарею)"), isOn: $prefs.keepAwake)
             Button(tr("Вернуть как было")) { prefs.reset() }
         }
         .frame(width: 540, alignment: .leading)
+        .journal()
         .onAppear { state.update(spotify.artwork) }
         .onReceive(spotify.$artwork) { state.update($0) }
     }

@@ -198,9 +198,9 @@ private let english: [String: String] = [
     "Ключ сохранён": "Key saved", "Получить ключ": "Get a key", "Помощник включён": "The assistant is on", "Ключ хранится в связке ключей macOS": "The key is kept in the macOS Keychain",
     "*Готово*": "*All set*", "Попробуйте сами: наведите мышь на вырез": "Try it: point at the notch", "Островок появляется, когда играет музыка": "The island appears while music is playing",
 
-    // Fonts of the lines
-    "Шрифт строк": "Font of the lines", "Одинаковый": "The same", "Одна семья": "One family", "Под песню": "To fit the song",
-    "«Одна семья»: у строк разная толщина и ширина, и на экране блокировки тоже.\n«Под песню» смотрит на жанр артиста\nи выделяет припев.": "One family: lines differ in weight and width, on the lock screen too.\n\"To fit the song\" looks at the artist's genre\nand makes the chorus stand out.",
+    // Font of the song
+    "Шрифт текста": "Font of the lyrics", "Обычный": "Usual", "Под жанр песни": "To fit the genre",
+    "Один для караоке, экрана блокировки и строки в островке. «Под жанр песни» сам\nвыбирает шрифт по жанру артиста. Если в шрифте нет нужной буквы, строка пишется обычным.": "The same in the lyrics window, on the lock screen and in the island. \"To fit the genre\"\npicks a font by the artist's genre. A line with a letter the font lacks uses the usual one.",
 
     // Counter
     "%@ сейчас": "%@ now", "%@ всего": "%@ in all",

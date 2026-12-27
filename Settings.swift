@@ -15,10 +15,11 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
         static func group(_ t: String) -> Section { Section(title: t, symbol: "", page: nil) }
     }
 
-    static let sidebarWidth: CGFloat = 190
+    static let sidebarWidth: CGFloat = 214
     private let sections: [Section]
     private let table = NSTableView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleBox = NSView()
+    private var turned = false
     private let scroll = NSScrollView()
     private(set) var selected: Int
     var onSelect: ((Int) -> Void)?
@@ -29,14 +30,17 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
             ? selected : (sections.firstIndex { $0.page != nil } ?? 0)
         super.init(frame: NSRect(x: 0, y: 0, width: 780, height: 640))
 
-        let side = NSVisualEffectView()
-        side.material = .sidebar
-        side.blendingMode = .behindWindow
+        let glow = GlowView(), side = NSView()
+        side.wantsLayer = true
+        side.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
 
         table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("section")))
         table.headerView = nil
-        table.style = .sourceList
-        table.rowSizeStyle = .medium
+        table.style = .plain
+        table.rowSizeStyle = .custom
+        table.rowHeight = 32
+        table.intercellSpacing = .zero
+        table.focusRingType = .none
         table.backgroundColor = .clear
         table.dataSource = self
         table.delegate = self
@@ -46,14 +50,14 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
         sideScroll.drawsBackground = false
         sideScroll.hasVerticalScroller = false
 
-        titleLabel.font = NSFont.systemFont(ofSize: 20, weight: .bold)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        let line = NSBox()
-        line.boxType = .separator
+        let line = NSView()
+        line.wantsLayer = true
+        line.layer?.backgroundColor = Journal.cream.withAlphaComponent(0.1).cgColor
 
-        for v in [side, line, titleLabel, scroll] {
+        for v in [glow, side, line, titleBox, scroll] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -63,6 +67,8 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
         counter.translatesAutoresizingMaskIntoConstraints = false
         side.addSubview(counter)
         NSLayoutConstraint.activate([
+            glow.leadingAnchor.constraint(equalTo: leadingAnchor), glow.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glow.topAnchor.constraint(equalTo: topAnchor), glow.bottomAnchor.constraint(equalTo: bottomAnchor),
             side.leadingAnchor.constraint(equalTo: leadingAnchor),
             side.topAnchor.constraint(equalTo: topAnchor),
             side.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -79,11 +85,13 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
             line.topAnchor.constraint(equalTo: topAnchor),
             line.bottomAnchor.constraint(equalTo: bottomAnchor),
             line.widthAnchor.constraint(equalToConstant: 1),
-            titleLabel.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 22),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+            titleBox.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 22),
+            titleBox.trailingAnchor.constraint(equalTo: trailingAnchor),
+            titleBox.heightAnchor.constraint(equalToConstant: 56),
+            titleBox.topAnchor.constraint(equalTo: topAnchor, constant: 26),
             scroll.leadingAnchor.constraint(equalTo: line.trailingAnchor, constant: 4),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+            scroll.topAnchor.constraint(equalTo: titleBox.bottomAnchor, constant: 4),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         let start = self.selected
@@ -98,7 +106,12 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
     private func showSelected() {
         guard let page = sections[selected].page else { return }
-        titleLabel.stringValue = sections[selected].title
+        titleBox.subviews.forEach { $0.removeFromSuperview() }
+        let title = NSHostingView(rootView: Headline(text: Self.lean(sections[selected].title), size: 40))
+        title.translatesAutoresizingMaskIntoConstraints = false
+        titleBox.addSubview(title)
+        title.leadingAnchor.constraint(equalTo: titleBox.leadingAnchor).isActive = true
+        title.centerYAnchor.constraint(equalTo: titleBox.centerYAnchor).isActive = true
         let doc = FlippedView()
         page.translatesAutoresizingMaskIntoConstraints = false
         doc.translatesAutoresizingMaskIntoConstraints = false
@@ -113,6 +126,36 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
             doc.widthAnchor.constraint(greaterThanOrEqualTo: page.widthAnchor),
             doc.widthAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.widthAnchor),
         ])
+        // The page comes up from below, but not when the window opens or is rebuilt
+        if turned, !Welcome.still {
+            doc.wantsLayer = true
+            let move = CABasicAnimation(keyPath: "transform.translation.y"), fade = CABasicAnimation(keyPath: "opacity")
+            move.fromValue = 18; move.toValue = 0; fade.fromValue = 0; fade.toValue = 1
+            for a in [move, fade] { a.duration = 0.4; a.timingFunction = CAMediaTimingFunction(name: .easeOut) }
+            doc.layer?.add(move, forKey: "move"); doc.layer?.add(fade, forKey: "fade")
+        }
+        turned = true
+    }
+
+    /// All words but the first are in italics
+    static func lean(_ t: String) -> String {
+        guard let i = t.firstIndex(of: " ") else { return t }
+        return t[...i] + "*" + t[t.index(after: i)...] + "*"
+    }
+
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { Row() }
+    func tableView(_ t: NSTableView, heightOfRow row: Int) -> CGFloat { sections[row].page == nil ? 36 : 32 }
+
+    /// The chosen section: a coral line at the edge and a breath of light
+    private final class Row: NSTableRowView {
+        override var isGroupRowStyle: Bool { get { false } set {} }
+        override var isEmphasized: Bool { get { false } set {} }
+        override func drawBackground(in r: NSRect) {}
+        override func drawSelection(in r: NSRect) {
+            NSGradient(starting: Journal.cream.withAlphaComponent(0.13), ending: Journal.cream.withAlphaComponent(0))?.draw(in: bounds, angle: 0)
+            Journal.coral.setFill()
+            NSRect(x: 0, y: 0, width: 2, height: bounds.height).fill()
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { sections.count }
@@ -124,22 +167,30 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
         let cell = NSTableCellView()
         let text = NSTextField(labelWithString: s.title)
         text.translatesAutoresizingMaskIntoConstraints = false
+        text.lineBreakMode = .byTruncatingTail
         cell.addSubview(text)
-        cell.textField = text
-        text.centerYAnchor.constraint(equalTo: cell.centerYAnchor).isActive = true
-        if s.symbol.isEmpty {
-            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2).isActive = true
+        if s.page == nil {
+            text.font = Journal.font(13, italic: true)
+            text.textColor = Journal.muted.withAlphaComponent(0.75)
+            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16).isActive = true
+            text.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -5).isActive = true
             return cell
         }
-        let icon = NSImageView(image: NSImage(systemSymbolName: s.symbol, accessibilityDescription: nil) ?? NSImage())
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(icon)
-        cell.imageView = icon
+        let number = NSTextField(labelWithString: String(sections[...row].filter { $0.page != nil }.count))
+        number.font = Journal.font(18, italic: true)
+        number.textColor = Journal.coral
+        number.translatesAutoresizingMaskIntoConstraints = false
+        number.setAccessibilityElement(false)
+        cell.addSubview(number)
+        text.font = Journal.font(15)
+        text.textColor = Journal.cream
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-            icon.widthAnchor.constraint(equalToConstant: 20),
-            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            number.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 16),
+            number.widthAnchor.constraint(equalToConstant: 24),
+            number.firstBaselineAnchor.constraint(equalTo: text.firstBaselineAnchor),
+            text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: number.trailingAnchor, constant: 5),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -4),
         ])
         return cell
     }
@@ -184,13 +235,7 @@ struct IslandExample: View {
             }
             .frame(width: Self.size.width, height: Self.size.height)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Picker("", selection: $state.expanded) {
-                Text(tr("Свёрнутый")).tag(false)
-                Text(tr("Раскрытый")).tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 240)
+            Choice(titles: [tr("Свёрнутый"), tr("Раскрытый")], chosen: state.expanded ? 1 : 0) { state.expanded = $0 == 1 }
         }
     }
 }

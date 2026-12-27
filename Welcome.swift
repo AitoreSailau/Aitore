@@ -341,7 +341,7 @@ private final class WelcomeWindow: NSWindow {
 
 // MARK: - Look
 
-private enum Glow {
+enum Glow {
     static let orange = Color(red: 1, green: 0.70, blue: 0.49), pink = Color(red: 1, green: 0.49, blue: 0.58)
     static let violet = Color(red: 0.78, green: 0.48, blue: 0.94), blue = Color(red: 0.50, green: 0.64, blue: 1)
     static let text = Color(red: 0.76, green: 0.74, blue: 0.81)
@@ -364,7 +364,7 @@ private enum Glow {
 }
 
 /// The face of a printed magazine; comes with macOS
-private func serif(_ size: CGFloat, italic: Bool = false) -> Font { .custom(italic ? "PTSerif-Italic" : "PTSerif-Regular", fixedSize: size) }
+func serif(_ size: CGFloat, italic: Bool = false) -> Font { .custom(italic ? "PTSerif-Italic" : "PTSerif-Regular", fixedSize: size) }
 
 private struct MainButton: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
@@ -383,7 +383,7 @@ private struct MainButton: ButtonStyle {
 }
 
 /// Underlined words; under the mouse the line is drawn anew
-private struct SoftButton: ButtonStyle {
+struct SoftButton: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
     private struct Face: View {
         let c: ButtonStyleConfiguration
@@ -428,7 +428,7 @@ private struct Rise: ViewModifier {
 }
 
 /// A title whose words appear out of a blur; *these words* are in italics
-private struct Headline: View {
+struct Headline: View {
     let text: String
     var size: CGFloat = 44
     @State private var here = Welcome.still
@@ -452,8 +452,111 @@ private struct Headline: View {
     }
 }
 
+/// Words that write themselves with a pen: every pixel of a letter gets wet when the ink has run to it from the
+/// left end of the stroke. Fresh ink glows and dries. A Mac without this face shows the usual title
+private struct Handwriting: View {
+    let text: String, size: CGFloat
+    var delay = 0.45
+    @State private var ink: Ink?
+    @State private var none = false
+    @State private var start = Date()
+    @State private var dry = Welcome.still
+
+    private var plain: String { text.replacingOccurrences(of: "*", with: "") }
+    var body: some View {
+        ZStack {
+            if none { Headline(text: text, size: size * 0.8) }
+            if let i = ink {
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: dry)) { t in
+                    let e = dry ? 2 : (t.date.timeIntervalSince(start) - delay) / i.seconds
+                    ZStack {
+                        if e < 1, let g = i.picture(e, tip: true) { Image(decorative: g, scale: 2).shadow(color: Glow.coral, radius: 9).shadow(color: Glow.coral, radius: 4) }
+                        if let g = i.picture(e, tip: false) { Image(decorative: g, scale: 2) }
+                    }
+                }
+                .frame(width: i.size.width, height: i.size.height)
+            }
+        }
+        .frame(height: size * 1.7)
+        .onAppear {
+            ink = Ink(plain, size: size); none = ink == nil; start = Date()
+            if let i = ink { DispatchQueue.main.asyncAfter(deadline: .now() + delay + i.seconds + 0.4) { dry = true } }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(plain).accessibilityAddTraits(.isHeader)
+    }
+
+    final class Ink {
+        private struct Dot { let at: Int, alpha: Float, time: Float }
+        private var dots: [Dot] = []
+        private let w: Int, h: Int
+        let seconds: Double
+        var size: CGSize { CGSize(width: CGFloat(w) / 2, height: CGFloat(h) / 2) }
+
+        init?(_ text: String, size: CGFloat) {
+            guard let font = NSFont(name: "SnellRoundhand", size: size * 2) else { return nil }
+            let letters = Array(text.utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: letters.count)
+            guard CTFontGetGlyphsForCharacters(font, letters, &glyphs, letters.count) else { return nil }
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white]))
+            let box = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).insetBy(dx: -4, dy: -4).integral
+            w = Int(box.width); h = Int(box.height)
+            guard w > 8, h > 8, w < 3000, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = c.data else { return nil }
+            c.textPosition = CGPoint(x: -box.minX, y: -box.minY)
+            CTLineDraw(line, c)
+            let p = data.assumingMemoryBound(to: UInt8.self), n = w * h
+            let a = (0..<n).map { p[$0 * 4 + 3] }
+            var t = [Float](repeating: -1, count: n), base: Float = 0
+            let around = [(1, Float(1)), (-1, 1), (w, 1), (-w, 1), (w + 1, 1.414), (w - 1, 1.414), (-w + 1, 1.414), (-w - 1, 1.414)]     // the edge stays empty
+            // Part by part from left to right; inside a part the nearest pixels first
+            for x in 1..<w - 1 { for y in 1..<h - 1 where a[y * w + x] > 40 && t[y * w + x] < 0 {
+                var far = base, rings = [[y * w + x]], k = 0
+                t[y * w + x] = base
+                while k < rings.count {
+                    var j = 0
+                    while j < rings[k].count {
+                        let i = rings[k][j]; j += 1
+                        if Int((t[i] - base) * 2) < k { continue }
+                        far = max(far, t[i])
+                        for (d, l) in around where a[i + d] > 40 && (t[i + d] < 0 || t[i] + l < t[i + d] - 0.01) {
+                            t[i + d] = t[i] + l
+                            let ring = Int((t[i] + l - base) * 2)
+                            while rings.count <= ring { rings.append([]) }
+                            rings[ring].append(i + d)
+                        }
+                    }
+                    k += 1
+                }
+                base = far + 4
+            } }
+            guard base > 0 else { return nil }
+            seconds = min(max(Double(base) / 1000, 0.9), 2.7)
+            for i in w + 1..<n - w - 1 where a[i] > 0 {
+                let time = t[i] >= 0 ? t[i] : around.map { t[i + $0.0] }.filter { $0 >= 0 }.min() ?? 0      // soft edges of the letters
+                dots.append(Dot(at: i, alpha: Float(a[i]) / 255, time: time / base))
+            }
+        }
+
+        /// `e` 0...1 while writing; the tip is only the wettest end
+        func picture(_ e: Double, tip: Bool) -> CGImage? {
+            guard e > 0, let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = c.data else { return nil }
+            let p = data.assumingMemoryBound(to: UInt8.self)
+            let u = min(e, 1), now = Float(e > 1.2 ? 9 : (u * u * (3 - 2 * u)) * 0.35 + u * 0.65 + max(e - 1, 0))
+            for d in dots {
+                let age = now - d.time
+                guard age > 0, !tip || age < 0.014 else { continue }
+                let v = min(1, age / 0.004) * d.alpha * (tip ? 1 - age / 0.014 : 1) * 255, wet = max(0, 1 - age / 0.08)
+                p[d.at * 4] = UInt8(v * (0.95 + 0.05 * wet)); p[d.at * 4 + 1] = UInt8(v * (0.91 - 0.24 * wet))
+                p[d.at * 4 + 2] = UInt8(v * (0.85 - 0.27 * wet)); p[d.at * 4 + 3] = UInt8(v)
+            }
+            return c.makeImage()
+        }
+    }
+}
+
 /// Words to choose from; the line slides to the chosen one
-private struct Choice: View {
+struct Choice: View {
     let titles: [String], chosen: Int
     let pick: (Int) -> Void
     @Namespace private var place
@@ -612,10 +715,10 @@ private struct HelloPage: View {
             .accessibilityHidden(true)
             AppIcon(size: 156).scaleEffect(here ? 1 : 0.6).opacity(here ? 1 : 0).padding(.top, 92)
                 .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.62).delay(0.1)) { here = true } }
-            Headline(text: tr("Здравствуйте, *это Aitore*"), size: 50).padding(.top, 266)
-            Text(tr("Музыка у выреза вашего Mac")).sub(18).modifier(Rise(turn: 5)).padding(.top, 337)
+            Handwriting(text: tr("Здравствуйте, *это Aitore*"), size: 63).id(Language.isEnglish).padding(.top, 247)
+            Text(tr("Музыка у выреза вашего Mac")).sub(18).modifier(Rise(turn: 34)).padding(.top, 341)
             Choice(titles: [Language.russian, .english].map { $0.title }, chosen: Language.isEnglish ? 1 : 0) { w.choose($0 == 0 ? .russian : .english) }
-                .modifier(Rise(turn: 7)).padding(.top, 382)
+                .modifier(Rise(turn: 37)).padding(.top, 384)
         }
     }
 
@@ -1150,7 +1253,7 @@ private struct DonePage: View {
             .overlay(IslandShape(radius: 13).stroke(Glow.line, lineWidth: 1.5)).shadow(color: Glow.pink.opacity(0.7), radius: 9)
             .accessibilityHidden(true)
             Pointing().padding(.top, 54)
-            Headline(text: tr("*Готово*"), size: 58).padding(.top, 180)
+            Handwriting(text: tr("*Готово*"), size: 84, delay: 0.25).padding(.top, 148)
             Text(tr("Попробуйте сами: наведите мышь на вырез")).font(serif(19)).foregroundColor(Glow.cream).modifier(Rise(turn: 3)).padding(.top, 262)
             Text(tr("Островок появляется, когда играет музыка")).font(serif(15, italic: true)).foregroundColor(Glow.text).modifier(Rise(turn: 4)).padding(.top, 294)
             if Startup.supported {

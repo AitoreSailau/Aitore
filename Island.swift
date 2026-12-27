@@ -973,6 +973,7 @@ struct IslandLine: View {
     @ObservedObject var lyrics: Lyrics
     @ObservedObject var spotify: Player
     @ObservedObject var prefs = IslandPrefs.shared
+    @ObservedObject var look = LyricsPrefs.shared
     /// In the settings, when there is no real line to show
     var sample: String?
 
@@ -981,8 +982,12 @@ struct IslandLine: View {
         guard lyrics.lines.indices.contains(lyrics.current), !lyrics.lines[lyrics.current].text.isEmpty else { return "♪" }     // music without words
         return lyrics.lines[lyrics.current].text
     }
+    private var face: Font {
+        let size = CGFloat(prefs.lineSize)
+        return SongFont.font(SongFont.resolve(look.font, genre: lyrics.genre), size: size, for: text).map { Font($0 as CTFont) } ?? .system(size: size, weight: .semibold)
+    }
     private var label: some View {
-        Text(text).font(.system(size: CGFloat(prefs.lineSize), weight: .semibold))
+        Text(text).font(face)
             .lineLimit(1).minimumScaleFactor(0.65)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

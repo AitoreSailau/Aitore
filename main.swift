@@ -469,6 +469,8 @@ final class SettingsWindow {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Journal.back
         build()
         window.center()
     }
@@ -491,7 +493,7 @@ final class SettingsWindow {
 
     private func labelRow(_ title: String, _ control: NSView) -> NSStackView {
         let l = NSTextField(labelWithString: title)
-        l.widthAnchor.constraint(equalToConstant: 170).isActive = true
+        l.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
         let s = NSStackView(views: [l, control])
         s.orientation = .horizontal
         s.alignment = .centerY
@@ -501,7 +503,7 @@ final class SettingsWindow {
 
     private func slider(_ lo: Int, _ hi: Int, _ value: Int, unit: String, ticks: Bool = false,
                         _ set: @escaping (Int) -> Void) -> NSView {
-        let s = NSSlider(value: Double(value), minValue: Double(lo), maxValue: Double(hi), target: nil, action: nil)
+        let s = JournalSlider(value: Double(value), in: Double(lo)...Double(hi))
         if ticks {
             s.numberOfTickMarks = hi - lo + 1
             s.allowsTickMarkValuesOnly = true
@@ -521,17 +523,14 @@ final class SettingsWindow {
     }
 
     private func separator() -> NSView {
-        let b = NSBox()
-        b.boxType = .separator
-        b.widthAnchor.constraint(equalToConstant: 424).isActive = true
-        return b
+        JournalRule()
     }
 
     private func vstack(_ views: [NSView]) -> NSStackView {
         let s = NSStackView(views: views)
         s.orientation = .vertical
         s.alignment = .leading
-        s.spacing = 8
+        s.spacing = 10
         return s
     }
 
@@ -547,12 +546,12 @@ final class SettingsWindow {
         let header = NSTextField(labelWithString: title)
         header.font = NSFont.boldSystemFont(ofSize: 14)
 
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let popup = JournalPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: [tr("Нет"), tr("Одиночный клик")])
         popup.selectItem(at: p.effect == .single ? 1 : 0)
         bind(popup) { p.effect = popup.indexOfSelectedItem == 1 ? .single : .off }
 
-        let test = NSButton(title: tr("Проверить"), target: nil, action: nil)
+        let test = JournalButton(title: tr("Проверить"))
         bind(test) { haptics.fireNow(haptics.id(p.level)) }
 
         var rows: [NSView] = [header]
@@ -568,16 +567,16 @@ final class SettingsWindow {
         let header = NSTextField(labelWithString: title)
         header.font = NSFont.boldSystemFont(ofSize: 14)
 
-        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        let popup = JournalPopUp(frame: .zero, pullsDown: false)
         popup.addItems(withTitles: Effect.allCases.map { $0.title })
         popup.selectItem(at: p.effect.rawValue)
         bind(popup) { p.effect = Effect(rawValue: popup.indexOfSelectedItem) ?? .off }
 
-        let cb = NSButton(checkboxWithTitle: tr("Подсветка: гаснет и плавно загорается"), target: nil, action: nil)
+        let cb = JournalCheck(title: tr("Подсветка: гаснет и плавно загорается"))
         cb.state = p.light ? .on : .off
         bind(cb) { p.light = (cb.state == .on) }
 
-        let test = NSButton(title: tr("Проверить"), target: nil, action: nil)
+        let test = JournalButton(title: tr("Проверить"))
         bind(test) { trigger(p) }
 
         var rows: [NSView] = [header]
@@ -601,6 +600,7 @@ final class SettingsWindow {
         content.translatesAutoresizingMaskIntoConstraints = false
         let holder = NSView()
         holder.addSubview(content)
+        Journal.dress(content)
         NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: holder.topAnchor),
             content.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
@@ -623,7 +623,7 @@ final class SettingsWindow {
     }
 
     private func checkbox(_ title: String, _ on: Bool, _ set: @escaping (Bool) -> Void) -> NSButton {
-        let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        let b = JournalCheck(title: title)
         b.state = on ? .on : .off
         return bind(b) { [unowned b] in set(b.state == .on) }
     }
@@ -647,7 +647,7 @@ final class SettingsWindow {
         ])
 
         // Tab 3: trackpad – touch and zoom
-        let ignoreTyping = NSButton(checkboxWithTitle: tr("Не вибрировать во время печати (ладони)"), target: nil, action: nil)
+        let ignoreTyping = JournalCheck(title: tr("Не вибрировать во время печати (ладони)"))
         ignoreTyping.state = touchIgnoreTyping ? .on : .off
         bind(ignoreTyping) { touchIgnoreTyping = (ignoreTyping.state == .on) }
 
@@ -662,7 +662,7 @@ final class SettingsWindow {
         ])
 
         // Tab 4: multi-finger swipe – full set of effects
-        let fingers = NSPopUpButton(frame: .zero, pullsDown: false)
+        let fingers = JournalPopUp(frame: .zero, pullsDown: false)
         fingers.addItems(withTitles: [tr("3 пальца"), tr("4 пальца"), tr("3 или 4 пальца")])
         fingers.selectItem(at: min(max(swipeFingerMode, 0), 2))
         bind(fingers) { swipeFingerMode = fingers.indexOfSelectedItem }
@@ -676,10 +676,10 @@ final class SettingsWindow {
         ])
 
         // Tab 5: music island
-        let islandOn = NSButton(checkboxWithTitle: tr("Показывать островок у выреза экрана"), target: nil, action: nil)
+        let islandOn = JournalCheck(title: tr("Показывать островок у выреза экрана"))
         islandOn.state = islandEnabled ? .on : .off
         bind(islandOn) { island?.setEnabled(islandOn.state == .on) }
-        let eq = NSPopUpButton(frame: .zero, pullsDown: false)
+        let eq = JournalPopUp(frame: .zero, pullsDown: false)
         eq.addItems(withTitles: EqMode.allCases.map { $0.title })
         eq.selectItem(at: eqMode.rawValue)
         bind(eq) {
@@ -699,15 +699,15 @@ final class SettingsWindow {
             exampleViews = [v]
         }
         let src = SourcePrefs.shared
-        let barColors = NSPopUpButton(frame: .zero, pullsDown: false)
+        let barColors = JournalPopUp(frame: .zero, pullsDown: false)
         barColors.addItems(withTitles: BarColors.allCases.map { $0.title })
         barColors.selectItem(at: ip.barColors.rawValue)
         bind(barColors) { [unowned barColors] in ip.barColors = BarColors(rawValue: barColors.indexOfSelectedItem) ?? .gradient }
-        let lineColor = NSPopUpButton(frame: .zero, pullsDown: false)
+        let lineColor = JournalPopUp(frame: .zero, pullsDown: false)
         lineColor.addItems(withTitles: IslandLineColor.allCases.map { $0.title })
         lineColor.selectItem(at: ip.lineColor.rawValue)
         bind(lineColor) { [unowned lineColor] in ip.lineColor = IslandLineColor(rawValue: lineColor.indexOfSelectedItem) ?? .white; showIsland(true) }
-        let resetIsland = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
+        let resetIsland = JournalButton(title: tr("Вернуть как было"))
         bind(resetIsland) { [weak self] in
             ip.reset()
             showIsland(true)
@@ -772,7 +772,7 @@ final class SettingsWindow {
             ]),
             separator(),
             vstack([header(tr("Кнопки"))] + IslandButton.allCases.map { b in
-                let side = NSPopUpButton(frame: .zero, pullsDown: false)
+                let side = JournalPopUp(frame: .zero, pullsDown: false)
                 side.addItems(withTitles: IslandButton.Side.allCases.map { $0.title })
                 side.selectItem(at: ip.side(b).rawValue)
                 bind(side) { [unowned side] in
@@ -791,24 +791,31 @@ final class SettingsWindow {
         // Tab: lyrics window
         let lp = LyricsPrefs.shared
         let applyLyrics = { island?.model.lyricsWindow.applyPrefs() }
-        let align = NSPopUpButton(frame: .zero, pullsDown: false)
+        let align = JournalPopUp(frame: .zero, pullsDown: false)
         align.addItems(withTitles: [tr("По левому краю"), tr("По центру")])
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
-        let fonts = NSPopUpButton()
-        fonts.addItems(withTitles: LineFonts.allCases.map { $0.title })
-        fonts.selectItem(at: lp.fonts.rawValue)
-        bind(fonts) { [unowned fonts] in lp.fonts = LineFonts(rawValue: fonts.indexOfSelectedItem) ?? .same }
-        let simple = NSPopUpButton()
+        let fonts = JournalPopUp(frame: .zero, pullsDown: false)
+        fonts.addItems(withTitles: [tr("Обычный"), tr("Под жанр песни")])
+        fonts.menu?.addItem(.separator())
+        let choices = [SongFont.usual, SongFont.byGenre, "-"] + SongFont.all.filter { NSFont(name: $0.name, size: 14) != nil }.map { f in
+            // Every name is written in its own font
+            fonts.addItem(withTitle: f.title)
+            fonts.lastItem?.attributedTitle = NSAttributedString(string: f.title, attributes: [.font: NSFont(name: f.name, size: 16)!])
+            return f.name
+        }
+        fonts.selectItem(at: choices.firstIndex(of: lp.font) ?? 0)
+        bind(fonts) { [unowned fonts] in lp.font = choices[max(fonts.indexOfSelectedItem, 0)] }
+        let simple = JournalPopUp(frame: .zero, pullsDown: false)
         simple.addItems(withTitles: LyricsBackdrop.simple.map { $0.title })
         simple.selectItem(at: LyricsBackdrop.simple.firstIndex(of: lp.simple) ?? 0)
         bind(simple) { [unowned simple] in lp.simple = LyricsBackdrop.simple[max(simple.indexOfSelectedItem, 0)] }
         let picks: [NSView] = LyricsBackdrop.drawn.map { b -> NSView in
             checkbox(b.title, lp.shapes & b.bit != 0) { on in lp.shapes = on ? lp.shapes | b.bit : lp.shapes & ~b.bit }
         }
-        let openLyrics = NSButton(title: tr("Показать / скрыть окно"), target: nil, action: nil)
+        let openLyrics = JournalButton(title: tr("Показать / скрыть окно"))
         bind(openLyrics) { island?.model.lyricsWindow.toggle() }
-        let resetLyrics = NSButton(title: tr("Вернуть как было"), target: nil, action: nil)
+        let resetLyrics = JournalButton(title: tr("Вернуть как было"))
         bind(resetLyrics) { [weak self] in
             lp.reset(); applyLyrics()
             DispatchQueue.main.async { self?.rebuild() }
@@ -824,8 +831,8 @@ final class SettingsWindow {
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
                 labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow(tr("Выравнивание"), align),
-                labelRow(tr("Шрифт строк"), fonts),
-                note(tr("«Одна семья»: у строк разная толщина и ширина, и на экране блокировки тоже.\n«Под песню» смотрит на жанр артиста\nи выделяет припев.")),
+                labelRow(tr("Шрифт текста"), fonts),
+                note(tr("Один для караоке, экрана блокировки и строки в островке. «Под жанр песни» сам\nвыбирает шрифт по жанру артиста. Если в шрифте нет нужной буквы, строка пишется обычным.")),
                 checkbox(tr("Текущая строка в цвет обложки"), lp.accentLine) { lp.accentLine = $0 },
                 checkbox(tr("Разноцветные строки, если обложка разноцветная"), lp.rainbow) { lp.rainbow = $0 },
                 checkbox(tr("Держать поверх всех окон"), lp.onTop) { lp.onTop = $0; applyLyrics() },
@@ -880,7 +887,7 @@ final class SettingsWindow {
         redirect.isSelectable = true
         redirect.widthAnchor.constraint(equalToConstant: 250).isActive = true
         let status = NSTextField(labelWithString: "")
-        let loginBtn = NSButton(title: "", target: nil, action: nil)
+        let loginBtn = JournalButton(title: "")
         let refresh = {
             if api.isLoggedIn {
                 status.stringValue = tr("Spotify: вход выполнен ✓")
@@ -917,11 +924,11 @@ final class SettingsWindow {
             brainStatus.stringValue = tr("%@: включён ✓", "\(brain.providerName)")
         }
         bind(keyField) { if !keyField.stringValue.isEmpty { saveKey(keyField.stringValue) } }
-        let pasteKey = NSButton(title: tr("Вставить"), target: nil, action: nil)
+        let pasteKey = JournalButton(title: tr("Вставить"))
         bind(pasteKey) { saveKey(NSPasteboard.general.string(forType: .string) ?? "") }
         let keyRow = NSStackView(views: [keyField, pasteKey])
         keyRow.spacing = 8
-        let removeKey = NSButton(title: tr("Удалить ключ"), target: nil, action: nil)
+        let removeKey = JournalButton(title: tr("Удалить ключ"))
         bind(removeKey) {
             brain.apiKey = nil
             keyField.placeholderString = tr("sk-or-… или sk-ant-…")
@@ -968,7 +975,7 @@ final class SettingsWindow {
 
         let supportPage = page([NSHostingView(rootView: SupportPage())])
 
-        let lang = NSPopUpButton(frame: .zero, pullsDown: false)
+        let lang = JournalPopUp(frame: .zero, pullsDown: false)
         lang.addItems(withTitles: Language.allCases.map { $0.title })
         lang.selectItem(at: Language.chosen.rawValue)
         bind(lang) { [weak self, unowned lang] in
@@ -982,7 +989,7 @@ final class SettingsWindow {
             checkbox(tr("Считать меня среди тех, кто пользуется Aitore"), Counter.isOn) { Counter.isOn = $0 },
             note(tr("Раз в 10 минут отправляется случайный номер, придуманный на этом Mac.\nНи имени, ни музыки, ни чего-либо ещё.")),
         ]
-        let welcome = NSButton(title: tr("Показать знакомство"), target: nil, action: nil)
+        let welcome = JournalButton(title: tr("Показать знакомство"))
         bind(welcome) { Welcome.show() }
         let languagePage = page([
             labelRow(tr("Язык приложения"), lang),
