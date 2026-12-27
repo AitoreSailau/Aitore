@@ -68,6 +68,7 @@ Open them with **TT**.
 - **Background:** mist, mountains, a ring, a waterfall or a mirrored wave made of dots, flowing colors or one color. The dotted ones can be combined, see “Background to the music” in the lyrics settings. Amount, speed and strength of everything can be set.
 - **The background listens to the music:** it follows the voice, without it the melody, and swells before the chorus. This needs System Audio Recording access. The strength of voice, bass and drums is under “How the background listens to the music”.
 - **Background opacity:** at 0% only the glowing text is left.
+- **Font of the lines:** "One family" gives every line its own weight and width, "To fit the song" picks them by the artist's genre and makes the chorus stand out. It works on the lock screen too.
 - **Line offset** helps when the lyrics run early or late.
 
 On multicolored covers the lines become multicolored too. You can change this, the glow, the corners and the alignment in the Lyrics section.

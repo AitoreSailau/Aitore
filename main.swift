@@ -795,6 +795,10 @@ final class SettingsWindow {
         align.addItems(withTitles: [tr("По левому краю"), tr("По центру")])
         align.selectItem(at: lp.centered ? 1 : 0)
         bind(align) { [unowned align] in lp.centered = align.indexOfSelectedItem == 1 }
+        let fonts = NSPopUpButton()
+        fonts.addItems(withTitles: LineFonts.allCases.map { $0.title })
+        fonts.selectItem(at: lp.fonts.rawValue)
+        bind(fonts) { [unowned fonts] in lp.fonts = LineFonts(rawValue: fonts.indexOfSelectedItem) ?? .same }
         let simple = NSPopUpButton()
         simple.addItems(withTitles: LyricsBackdrop.simple.map { $0.title })
         simple.selectItem(at: LyricsBackdrop.simple.firstIndex(of: lp.simple) ?? 0)
@@ -820,6 +824,8 @@ final class SettingsWindow {
                 labelRow(tr("Свечение строки"), slider(0, 100, Int((lp.glow * 100).rounded()), unit: " %") { lp.glow = Double($0) / 100 }),
                 labelRow(tr("Скругление углов"), slider(0, 40, Int(lp.corner), unit: " pt") { lp.corner = Double($0); applyLyrics() }),
                 labelRow(tr("Выравнивание"), align),
+                labelRow(tr("Шрифт строк"), fonts),
+                note(tr("«Одна семья»: у строк разная толщина и ширина, и на экране блокировки тоже.\n«Под песню» смотрит на жанр артиста\nи выделяет припев.")),
                 checkbox(tr("Текущая строка в цвет обложки"), lp.accentLine) { lp.accentLine = $0 },
                 checkbox(tr("Разноцветные строки, если обложка разноцветная"), lp.rainbow) { lp.rainbow = $0 },
                 checkbox(tr("Держать поверх всех окон"), lp.onTop) { lp.onTop = $0; applyLyrics() },

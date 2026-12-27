@@ -21,6 +21,8 @@ final class LyricsPrefs: ObservableObject {
     @Published var onTop = d.object(forKey: "lyricsOnTop") as? Bool ?? true { didSet { Self.d.set(onTop, forKey: "lyricsOnTop") } }
     /// Corner radius of the window; 0 is square
     @Published var corner = d.object(forKey: "lyricsCorner") as? Double ?? 10 { didSet { Self.d.set(corner, forKey: "lyricsCorner") } }
+    /// Whether every line has a weight and a width of its own, here and on the lock screen
+    @Published var fonts = LineFonts(rawValue: d.integer(forKey: "lyricsFonts")) ?? .same { didSet { Self.d.set(fonts.rawValue, forKey: "lyricsFonts") } }
     /// 0...1: glow of the line being sung
     @Published var glow = d.object(forKey: "lyricsGlow") as? Double ?? 0.5 { didSet { Self.d.set(glow, forKey: "lyricsGlow") } }
     /// Backgrounds drawn together, as bits; until 2.1 there was one, kept under "lyricsBackdrop"
@@ -58,7 +60,7 @@ final class LyricsPrefs: ObservableObject {
     /// Milliseconds; positive: lines light up earlier
     @Published var offsetMs = d.integer(forKey: "lyricsOffsetMs") { didSet { Self.d.set(offsetMs, forKey: "lyricsOffsetMs") } }
 
-    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; shapes = LyricsBackdrop.mist.bit; simple = .flow; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true; mistAmount = 70; toVoice = false
+    func reset() { opacity = 0.85; fontSize = 20; centered = false; accentLine = false; rainbow = true; onTop = true; corner = 10; glow = 0.5; offsetMs = 0; shapes = LyricsBackdrop.mist.bit; simple = .flow; dots = 50; mistPace = 40; mistMotion = 50; mistDance = 50; mistWaves = 60; mistPulse = 60; wavesOn = true; pulseOn = true; mistAmount = 70; toVoice = false; fonts = .same
         listens = true; hearAll = 50; hearVoice = 70; hearBass = 35; hearHits = 20; hearHigh = 40 }
 }
 
@@ -74,6 +76,9 @@ final class Lyrics: ObservableObject {
     @Published private(set) var synced = false
     @Published private(set) var state: State = .idle
     @Published private(set) var current = -1       // index of the line being sung
+    @Published private(set) var genre = ""         // known only when the fonts are to fit the song
+    private var artist = ""
+    private var watch: Any?
 
     private var key = ""
     private var cache: [String: ([Line], Bool)] = [:]
@@ -86,6 +91,8 @@ final class Lyrics: ObservableObject {
         let k = "\(artist)\u{1}\(title)"
         guard k != key else { return }
         key = k
+        self.artist = artist; genre = ""; findGenre()
+        if watch == nil { watch = LyricsPrefs.shared.$fonts.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.findGenre() } }
         task?.cancel()
         current = -1; plainOnly = false
         guard !title.isEmpty else { lines = []; state = .idle; return }
@@ -110,6 +117,11 @@ final class Lyrics: ObservableObject {
                 self.state = .notFound
             }
         }
+    }
+
+    private func findGenre() {
+        guard LyricsPrefs.shared.fonts == .song, genre.isEmpty else { return }
+        SongMap.shared.genre(of: artist) { [weak self, artist] g in if self?.artist == artist { self?.genre = g } }
     }
 
     /// The lines, if they are of this song: they are loaded only while the window is open
@@ -361,7 +373,7 @@ struct LyricsView: View {
             current: rainbow || textColor != nil || !prefs.accentLine ? nil : spotify.palette.first.map { pale($0, 0.35) },
             past: 0.3 + clear, next: 0.5 + clear,
             glow: prefs.glow, glowColor: rainbow ? nil : color(theme?.glowColor) ?? spotify.palette.first,
-            edge: max(1 - prefs.opacity, mist ? 0.75 : 0))) { line in
+            edge: max(1 - prefs.opacity, mist ? 0.75 : 0), fonts: prefs.fonts, genre: lyrics.genre)) { line in
                 if lyrics.synced { spotify.seek(max(line.time + (prefs.toVoice ? SongMap.shared.shift : 0), 0)) }
             }
     }

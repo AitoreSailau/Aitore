@@ -19,6 +19,8 @@ struct LineStyle: Equatable {
     var glow: Double             // 0...1
     var glowColor: NSColor?      // nil: the colour of the line
     var edge: Double             // 0...1, dark edge when there is no background
+    var fonts = LineFonts.same
+    var genre = ""
 }
 
 struct LinesView: NSViewRepresentable {
@@ -82,6 +84,7 @@ final class LinesNSView: NSView {
 
     func set(lines l: [Lyrics.Line], current c: Int, style s: LineStyle) {
         let relayout = l != lines || s.theme != style?.theme || s.fontSize != style?.fontSize || s.centered != style?.centered
+            || s.fonts != style?.fonts || (s.fonts == .song && s.genre != style?.genre)
         let sameSong = l == lines
         let restyle = s != style, moved = c != current
         lines = l; current = c; style = s
@@ -136,9 +139,10 @@ final class LinesNSView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         items.forEach { $0.holder.removeFromSuperlayer() }
         var y: CGFloat = 20
-        items = lines.map { line in
+        let looks = LineLook.cast(lines.map { $0.text }, mode: s.fonts, genre: s.genre)
+        items = zip(lines, looks).map { line, look in
             let text = line.text.isEmpty ? "♪" : line.text
-            let l = LetterLayout.make(text, theme: theme, fontSize: s.fontSize, width: bounds.width - 2 * Self.margin, centered: s.centered)
+            let l = LetterLayout.make(text, theme: theme, fontSize: s.fontSize, width: bounds.width - 2 * Self.margin, centered: s.centered, look: look)
             let i = Item(line, l)
             i.y = y
             y += l.size.height + s.fontSize * 0.55

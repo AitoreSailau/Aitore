@@ -31,7 +31,7 @@ final class SongMap {
         known = store[k].flatMap { Data(base64Encoded: $0) }.map { [UInt8]($0) } ?? []
         BeatFinder.shared.taste = Taste()
         BeatFinder.shared.newSong()
-        if LyricsPrefs.shared.isListening { lookUpGenre(title, artist, k) }
+        if LyricsPrefs.shared.isListening { genre(of: artist) { [weak self] g in if self?.key == k { BeatFinder.shared.taste = Taste(genre: g) } } }
     }
 
     func lyrics(_ lines: [Lyrics.Line], synced: Bool, duration: Double) {
@@ -173,18 +173,15 @@ final class SongMap {
 
     private var genres: [String: String] = [:]
     /// From Apple's open catalogue, by the artist: it tells where the lead of such music lies
-    private func lookUpGenre(_ title: String, _ artist: String, _ k: String) {
+    func genre(of artist: String, done: @escaping (String) -> Void) {
         guard !artist.isEmpty else { return }
-        if let g = genres[artist] { BeatFinder.shared.taste = Taste(genre: g); return }
+        if let g = genres[artist] { done(g); return }
         var q = URLComponents(string: "https://itunes.apple.com/search")!
         q.queryItems = [URLQueryItem(name: "term", value: artist), URLQueryItem(name: "entity", value: "musicArtist"), URLQueryItem(name: "limit", value: "1")]
         URLSession.shared.dataTask(with: URLRequest(url: q.url!, timeoutInterval: 6)) { [weak self] data, _, _ in
             let j = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             guard let g = ((j?["results"] as? [[String: Any]])?.first)?["primaryGenreName"] as? String else { return }
-            DispatchQueue.main.async {
-                self?.genres[artist] = g
-                if self?.key == k { BeatFinder.shared.taste = Taste(genre: g) }
-            }
+            DispatchQueue.main.async { self?.genres[artist] = g; done(g) }
         }.resume()
     }
 }

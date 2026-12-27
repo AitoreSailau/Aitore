@@ -163,6 +163,10 @@ private let english: [String: String] = [
     "Это пока работает только со Spotify": "This works only with Spotify for now", "Сначала включите какой-нибудь трек": "Play a track first", "Ищу другой трек из альбома…": "Looking for another track from the album…", "Ищу другой трек…": "Looking for another track…",
     "Не нашёл другого трека": "No other track found", "Включаю ": "Playing ", "другой трек": "another track", "Ищу: %@…": "Searching: %@…", "Не нашёл: %@": "Not found: %@", "Других вариантов не нашёл": "No other matches found", "альбом": "the album", "плейлист": "the playlist", "артиста": "the artist",
 
+    // Fonts of the lines
+    "Шрифт строк": "Font of the lines", "Одинаковый": "The same", "Одна семья": "One family", "Под песню": "To fit the song",
+    "«Одна семья»: у строк разная толщина и ширина, и на экране блокировки тоже.\n«Под песню» смотрит на жанр артиста\nи выделяет припев.": "One family: lines differ in weight and width, on the lock screen too.\n\"To fit the song\" looks at the artist's genre\nand makes the chorus stand out.",
+
     // Counter
     "%@ сейчас": "%@ now", "%@ всего": "%@ in all",
     "Сколько людей пользуются Aitore сейчас и сколько всего. Каждый считается один раз, обновления не прибавляются.": "How many people use Aitore now and how many in all. Everybody counts once, updates add nothing.",

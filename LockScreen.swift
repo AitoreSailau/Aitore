@@ -119,7 +119,8 @@ struct LockView: View {
                          colors: rainbow ? spotify.palette.map { tint($0, 0.45) } : [own ?? white],
                          current: rainbow || own != nil || !look.accentLine ? nil : tint(spotify.palette[0], 0.72),
                          past: 0.32, next: 0.5, glow: look.glow,
-                         glowColor: rainbow ? nil : color(theme?.glowColor) ?? tint(spotify.palette[0], 0.45), edge: 0.5)
+                         glowColor: rainbow ? nil : color(theme?.glowColor) ?? tint(spotify.palette[0], 0.45), edge: 0.5,
+                         fonts: look.fonts, genre: lyrics.genre)
     }
 
     @ViewBuilder private var background: some View {

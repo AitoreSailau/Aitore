@@ -7,6 +7,64 @@ import CoreText
 // The line is laid out here with Core Text, so the exact outline of every letter is known. Layouts are
 // cached: a line is measured once per size, and only colours change while a song plays.
 
+/// Lines of one family, each with a weight and a width of its own
+enum LineFonts: Int, CaseIterable {
+    case same = 0, family, song
+    var title: String { [tr("Одинаковый"), tr("Одна семья"), tr("Под песню")][rawValue] }
+}
+
+struct LineLook: Equatable {
+    enum Width: Int { case compressed = -2, condensed, standard, expanded }
+    var weight: NSFont.Weight
+    var width: Width
+
+    static let family: [LineLook] = [.init(weight: .light, width: .standard), .init(weight: .heavy, width: .condensed), .init(weight: .black, width: .expanded),
+                                     .init(weight: .medium, width: .standard), .init(weight: .black, width: .compressed)]
+
+    /// From calm to strong; the strong half is for the lines that come again, the chorus
+    static func fitting(genre: String) -> [LineLook] {
+        let g = genre.lowercased()
+        func any(_ w: String...) -> Bool { w.contains { g.contains($0) } }
+        if any("hip-hop", "hip hop", "rap", "trap") {
+            return [.init(weight: .bold, width: .condensed), .init(weight: .heavy, width: .compressed), .init(weight: .black, width: .condensed), .init(weight: .black, width: .expanded)] }
+        if any("metal", "rock", "punk", "alternative", "grunge", "indie") {
+            return [.init(weight: .semibold, width: .condensed), .init(weight: .heavy, width: .condensed), .init(weight: .black, width: .compressed), .init(weight: .black, width: .standard)] }
+        if any("electro", "dance", "house", "techno", "edm", "drum") {
+            return [.init(weight: .light, width: .expanded), .init(weight: .medium, width: .standard), .init(weight: .black, width: .expanded), .init(weight: .heavy, width: .compressed)] }
+        if any("ambient", "new age", "classical", "soundtrack", "instrumental", "piano", "singer", "jazz", "blues", "soul", "r&b", "vocal", "easy", "chanson") {
+            return [.init(weight: .light, width: .standard), .init(weight: .regular, width: .expanded), .init(weight: .medium, width: .condensed), .init(weight: .semibold, width: .standard)] }
+        return [.init(weight: .light, width: .standard), .init(weight: .medium, width: .standard), .init(weight: .heavy, width: .condensed), .init(weight: .black, width: .expanded)]
+    }
+
+    /// A look for every line: always the same for the same song, never the same twice in a row
+    static func cast(_ texts: [String], mode: LineFonts, genre: String) -> [LineLook?] {
+        guard mode != .same else { return texts.map { _ in nil } }
+        let looks = mode == .family ? family : fitting(genre: genre)
+        var count: [String: Int] = [:]
+        for t in texts where !t.isEmpty { count[t, default: 0] += 1 }
+        var last = -1
+        return texts.map { t in
+            var hash = t.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            hash ^= hash >> 32
+            // Wide letters break a long line in two
+            var some = Array(looks.indices).filter { t.count <= 24 || looks[$0].width != .expanded }
+            if mode == .song { some = some.filter { (count[t] ?? 0) > 1 ? $0 >= looks.count / 2 : $0 <= looks.count / 2 } }
+            if some.count > 1 { some.removeAll { $0 == last } }
+            last = some.isEmpty ? 0 : some[Int(hash % UInt64(some.count))]
+            return looks[last]
+        }
+    }
+
+    /// Before macOS 13 only the weight changes
+    func font(_ size: CGFloat) -> NSFont {
+        if #available(macOS 13, *) {
+            let w: NSFont.Width = width == .compressed ? .compressed : width == .condensed ? .condensed : width == .expanded ? .expanded : .standard
+            return .systemFont(ofSize: size, weight: weight, width: w)
+        }
+        return .systemFont(ofSize: size, weight: weight)
+    }
+}
+
 final class LetterLayout {
     struct Hat { let center: CGPoint; let width: CGFloat; let angle: Double }      // center of the brim
 
@@ -36,9 +94,9 @@ final class LetterLayout {
         }
     }
 
-    static func make(_ text: String, theme t: LyricsTheme, fontSize: CGFloat, width: CGFloat, centered: Bool) -> LetterLayout {
+    static func make(_ text: String, theme t: LyricsTheme, fontSize: CGFloat, width: CGFloat, centered: Bool, look: LineLook? = nil) -> LetterLayout {
         let width = max(width, 20)
-        let key = "\(text)|\(fontSize)|\(Int(width))|\(centered)|\(t.face)|\(t.textSnow)|\(Int(t.textSnowAmount))|\(t.letterHat.isEmpty)|\(Int(t.letterHatAmount))" as NSString
+        let key = "\(text)|\(fontSize)|\(Int(width))|\(centered)|\(t.face)|\(t.textSnow)|\(Int(t.textSnowAmount))|\(t.letterHat.isEmpty)|\(Int(t.letterHatAmount))|\(look.map { "\($0.weight.rawValue),\($0.width.rawValue)" } ?? "")" as NSString
         if let c = cache.object(forKey: key) { return c }
 
         let base = NSFont.systemFont(ofSize: fontSize, weight: .bold)
@@ -49,7 +107,11 @@ final class LetterLayout {
         case .serif: design = .serif
         case .mono: design = .monospaced
         }
-        let font = base.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: fontSize) } ?? base
+        // A theme with a serif or typewriter face keeps it
+        var look = look
+        if t.textSnow != .none, let w = look?.weight { look?.weight = NSFont.Weight(max(w.rawValue, NSFont.Weight.semibold.rawValue)) }     // thin letters vanish under snow
+        let own = t.face == .rounded || t.face == .regular ? look?.font(fontSize) : nil
+        let font = own ?? base.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor: $0, size: fontSize) } ?? base
         let string = NSAttributedString(string: text, attributes: [
             .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true])
         let setter = CTTypesetterCreateWithAttributedString(string)
