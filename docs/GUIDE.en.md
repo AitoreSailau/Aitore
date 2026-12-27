@@ -33,6 +33,8 @@ All settings: **Aitore icon → Settings…** Sections are on the left, and most
 | System Audio Recording | an equalizer that follows the real sound (macOS 14.2 and later) |
 | Microphone and Speech Recognition | voice commands |
 
+At the first launch Aitore shows a short welcome: what is where, which access it needs, how to connect Spotify and the smart assistant. Every step can be skipped, and you can open it again later: **Language → Show the welcome**.
+
 After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated, and a click on it opens the list of changes. Switch the notifications off in the Aitore menu: **Updates → Notify about updates**.
 
 Aitore asks once whether to open at login (macOS 13 or later). You can change the answer in the Aitore menu or under Language.

@@ -560,7 +560,7 @@ final class IslandModel: ObservableObject {
         let bundles = spotify.source.audioBundles
         if spectrum.running, spectrum.bundles != bundles { spectrum.stop() }       // another app took over
         if want {
-            if eqMode != .audio, !forMist {
+            if eqMode != .audio || Welcome.quiet, !forMist {
                 retryTimer?.invalidate(); retryTimer = nil
                 if spectrum.running { spectrum.stop() }
                 realSpectrum = false

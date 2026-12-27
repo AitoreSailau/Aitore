@@ -982,10 +982,13 @@ final class SettingsWindow {
             checkbox(tr("Считать меня среди тех, кто пользуется Aitore"), Counter.isOn) { Counter.isOn = $0 },
             note(tr("Раз в 10 минут отправляется случайный номер, придуманный на этом Mac.\nНи имени, ни музыки, ни чего-либо ещё.")),
         ]
+        let welcome = NSButton(title: tr("Показать знакомство"), target: nil, action: nil)
+        bind(welcome) { Welcome.show() }
         let languagePage = page([
             labelRow(tr("Язык приложения"), lang),
             note(tr("Голосовые команды тоже распознаются на выбранном языке.")),
         ] + startup + counted + [
+            welcome,
             note(tr("Версия %@", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")),
         ])
 
@@ -1097,16 +1100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Pinch-to-zoom events from every app (gesture events don't need Input Monitoring)
         zoomMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.magnify, .smartMagnify]) { handleZoom($0) }
 
-        island = IslandController()
+        Welcome.afterHello { island = IslandController() }
         Counter.shared.start()
 
         startTap()
         refreshKeysItem()
         // Not on top of macOS asking for access to the keyboard: the app starts anew after that
-        if tapRef != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Startup.askOnce() } }
+        if tapRef != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if !Welcome.isOn { Startup.askOnce() } } }
         Startup.onChange = { [weak self] in self?.startupItem?.state = Startup.isOn ? .on : .off }
         if tapRef == nil {
-            CGRequestListenEventAccess()
+            if !Welcome.isOn { CGRequestListenEventAccess() }
             retryTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
                 self?.startTap()
                 guard tapRef != nil else { return }
@@ -1116,6 +1119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.relaunch()
             }
         }
+        Welcome.showIfNew()
     }
 
     private var startupItem: NSMenuItem?
@@ -1285,6 +1289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+Welcome.decide()            // before anything writes a setting
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
