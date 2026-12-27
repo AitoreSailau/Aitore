@@ -5,7 +5,7 @@ import SwiftUI
 
 enum Journal {
     static let cream = NSColor(srgbRed: 0.95, green: 0.91, blue: 0.85, alpha: 1), coral = NSColor(srgbRed: 1, green: 0.60, blue: 0.53, alpha: 1)
-    static let muted = NSColor(srgbRed: 0.76, green: 0.74, blue: 0.81, alpha: 1), back = NSColor(srgbRed: 0.027, green: 0.024, blue: 0.043, alpha: 1)
+    static let muted = NSColor(srgbRed: 0.76, green: 0.74, blue: 0.81, alpha: 1), back = NSColor(srgbRed: 0.105, green: 0.088, blue: 0.150, alpha: 1)
 
     static func font(_ size: CGFloat, italic: Bool = false) -> NSFont {
         NSFont(name: italic ? "PTSerif-Italic" : "PTSerif-Regular", size: size) ?? .systemFont(ofSize: size)
@@ -42,15 +42,16 @@ enum Journal {
 private protocol NSHostingViewMark {}
 extension NSHostingView: NSHostingViewMark {}
 
-/// Two soft lights that drift slowly behind everything
+/// Soft lights that drift slowly behind everything, all over the window: a settings window is read, so it is lighter than the welcome
 final class GlowView: NSView {
-    private let warm = CAGradientLayer(), cold = CAGradientLayer()
+    private let warm = CAGradientLayer(), cold = CAGradientLayer(), low = CAGradientLayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Journal.back.cgColor
-        for (l, c, o) in [(warm, NSColor(srgbRed: 1, green: 0.42, blue: 0.48, alpha: 1), 0.22), (cold, NSColor(srgbRed: 0.48, green: 0.33, blue: 0.91, alpha: 1), 0.34)] {
+        for (l, c, o) in [(warm, NSColor(srgbRed: 1, green: 0.42, blue: 0.48, alpha: 1), 0.30), (cold, NSColor(srgbRed: 0.48, green: 0.33, blue: 0.91, alpha: 1), 0.46),
+                          (low, NSColor(srgbRed: 0.80, green: 0.36, blue: 0.62, alpha: 1), 0.20)] {
             l.type = .radial
             l.startPoint = CGPoint(x: 0.5, y: 0.5); l.endPoint = CGPoint(x: 1, y: 1)
             l.colors = (0...10).map { c.withAlphaComponent(o * pow(cos(Double($0) / 10 * .pi / 2), 2)).cgColor }
@@ -62,15 +63,17 @@ final class GlowView: NSView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        warm.frame = CGRect(x: bounds.width * 0.08, y: bounds.height - 330, width: 620, height: 460)
-        cold.frame = CGRect(x: bounds.width * 0.42, y: bounds.height - 350, width: 680, height: 500)
+        let w = bounds.width, h = bounds.height
+        warm.frame = CGRect(x: -w * 0.15, y: h * 0.25, width: w * 0.95, height: h * 1.1)
+        cold.frame = CGRect(x: w * 0.30, y: h * 0.15, width: w * 1.0, height: h * 1.2)
+        low.frame = CGRect(x: w * 0.05, y: -h * 0.55, width: w * 1.05, height: h * 1.1)
         CATransaction.commit()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        for (l, dx, dy) in [(warm, 46.0, -26.0), (cold, -40, 24)] {
+        for (l, dx, dy) in [(warm, 46.0, -26.0), (cold, -40, 24), (low, 50, 18)] {
             let a = CABasicAnimation(keyPath: "transform.translation")
             a.fromValue = NSValue(size: NSSize(width: -dx / 2, height: -dy / 2)); a.toValue = NSValue(size: NSSize(width: dx / 2, height: dy / 2))
             a.duration = 8; a.autoreverses = true; a.repeatCount = .infinity

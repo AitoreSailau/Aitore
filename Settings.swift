@@ -32,7 +32,7 @@ final class SettingsSplitView: NSView, NSTableViewDataSource, NSTableViewDelegat
 
         let glow = GlowView(), side = NSView()
         side.wantsLayer = true
-        side.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        side.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.16).cgColor
 
         table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("section")))
         table.headerView = nil
