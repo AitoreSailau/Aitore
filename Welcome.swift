@@ -5,12 +5,12 @@ import AVFoundation
 
 // MARK: - The first launch
 //
-// Six short steps, each can be skipped: hello, the island, permissions, Spotify, the smart assistant, done.
+// Seven short steps, each can be skipped: hello, the island, the lyrics and their themes, permissions, Spotify, the smart assistant, done.
 // Shown once and only to new users, later from the settings. Always dark. Nothing is asked of macOS without a
 // click. Access to the keyboard makes the app start anew, so the step is stored and the welcome goes on there.
 
 final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
-    enum Step: Int, CaseIterable { case hello, island, access, spotify, brain, done }
+    enum Step: Int, CaseIterable { case hello, island, karaoke, access, spotify, brain, done }
     enum Access: CaseIterable { case keys, voice, sound, music }
 
     // MARK: Whether to show it
@@ -426,6 +426,7 @@ struct WelcomeView: View {
         switch w.step {
         case .hello: HelloPage(w: w)
         case .island: IslandPage(w: w)
+        case .karaoke: KaraokePage()
         case .access: AccessPage(w: w)
         case .spotify: if w.guide { GuidePage(w: w) } else { PassPage(w: w) }
         case .brain: BrainPage(w: w)
@@ -717,6 +718,96 @@ private struct SampleBars: View {
 }
 
 // MARK: 3. Permissions
+
+private struct KaraokePage: View {
+    private enum Look: CaseIterable {
+        case plain, newYear, rain
+        var title: String { self == .plain ? tr("Без темы") : self == .newYear ? tr("Новый год") : tr("Дождь") }
+        var theme: LyricsTheme {
+            var t = self == .newYear ? LyricsTheme.newYear : LyricsTheme()
+            t.decorations.removeAll { $0.emoji == "🎁" }        // would lie on the last line
+            if self == .rain {
+                t.particles = ["💧"]; t.layer = .below; t.amount = 55; t.speed = 75; t.size = 11
+                t.textColor = "#CFE0FF"; t.glowColor = "#4F86FF"
+            }
+            return t
+        }
+        var back: [Color] {
+            switch self {
+            case .plain: return [Color(red: 0.45, green: 0.26, blue: 0.27), Color(red: 0.12, green: 0.09, blue: 0.15)]
+            case .newYear: return [Color(red: 0.16, green: 0.26, blue: 0.45), Color(red: 0.07, green: 0.08, blue: 0.17)]
+            case .rain: return [Color(red: 0.14, green: 0.21, blue: 0.33), Color(red: 0.05, green: 0.06, blue: 0.11)]
+            }
+        }
+    }
+    @State private var look = Look.newYear
+    @StateObject private var sample = Lyrics.sample()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(tr("Караоке в вашем стиле")).title(30).padding(.top, 50)
+            Text(tr("Темы украшают текст песен")).sub(15).padding(.top, 6)
+            HStack(alignment: .top, spacing: 22) {
+                VStack(spacing: 12) {
+                    preview
+                    HStack(spacing: 0) { ForEach(Look.allCases, id: \.self) { choice($0) } }
+                        .padding(3).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                VStack(spacing: 9) {
+                    row("textformat", tr("Откройте текст"), tr("Кнопка TT на островке"), Glow.orange)
+                    row("sparkles", tr("Тема включится сама"), tr("Новогодняя ждёт песен про Новый год"), Glow.pink)
+                    row("wand.and.stars", tr("Придумайте свою"), tr("Опишите её словами, нужен ключ ИИ"), Glow.violet)
+                    row("slider.horizontal.3", tr("Меняйте вручную"), tr("Снег, шапки, цвета и количество"), Glow.blue)
+                }
+            }
+            .padding(.top, 22)
+            Text(tr("Всё это в настройках: «Темы караоке» и «Текст песни»")).sub(13).padding(.top, 14)
+        }
+    }
+
+    private var preview: some View {
+        let t = look.theme, white = NSColor(deviceRed: 1, green: 1, blue: 1, alpha: 1)
+        let rgb = { (hex: String) in LyricsTheme.color(hex).map { Palette.rgb(NSColor($0)) } }
+        return ZStack {
+            LinearGradient(colors: look.back, startPoint: .topLeading, endPoint: .bottomTrailing)
+            if !t.particles.isEmpty, t.layer == .below { ParticlesView(theme: t, running: true) }
+            DecorationsView(theme: t)
+            LinesView(lines: sample.lines, current: sample.current, style: LineStyle(
+                theme: t, fontSize: 19, centered: false, synced: true, colors: [rgb(t.textColor) ?? white], current: nil,
+                past: 0.4, next: 0.55, glow: 0.5, glowColor: rgb(t.glowColor), edge: 0)) { _ in }
+            if t.groundSnow > 0 { GroundSnow(amount: t.groundSnow).fill(SnowColor.fill) }
+            if !t.particles.isEmpty, t.layer == .above { ParticlesView(theme: t, running: true) }
+        }
+        .id(look)
+        .frame(width: 330, height: 226)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.14)))
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func choice(_ l: Look) -> some View {
+        Button { withAnimation(.easeOut(duration: 0.25)) { look = l } } label: {
+            Text(l.title).font(.system(size: 13, weight: .medium)).foregroundColor(.white).lineLimit(1).frame(width: 108, height: 27)
+                .background(Color.white.opacity(l == look ? 0.17 : 0)).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(l == look ? .isSelected : [])
+    }
+
+    private func row(_ symbol: String, _ name: String, _ what: String, _ color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundColor(color)
+                .frame(width: 36, height: 36).background(color.opacity(0.17)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
+                Text(what).sub(12).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).frame(width: 312, height: 60).panel()
+    }
+}
 
 private struct AccessPage: View {
     @ObservedObject var w: Welcome

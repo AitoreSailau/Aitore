@@ -33,7 +33,7 @@ All settings: **Aitore icon → Settings…** Sections are on the left, and most
 | System Audio Recording | an equalizer that follows the real sound (macOS 14.2 and later) |
 | Microphone and Speech Recognition | voice commands |
 
-At the first launch Aitore shows a short welcome: what is where, which access it needs, how to connect Spotify and the smart assistant. Every step can be skipped, and you can open it again later: **Language → Show the welcome**.
+At the first launch Aitore shows a short welcome: what is where, how to dress up the lyrics, which access it needs, how to connect Spotify and the smart assistant. Every step can be skipped, and you can open it again later: **Language → Show the welcome**.
 
 After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated, and a click on it opens the list of changes. Switch the notifications off in the Aitore menu: **Updates → Notify about updates**.
 
@@ -79,13 +79,25 @@ On multicolored covers the lines become multicolored too. You can change this, t
 
 ![Lyrics themes](en/set_themes.jpg)
 
-A theme decorates the lyrics of matching songs. New Year is built in: snow on the letters, Santa hats, a tree. The island dresses up too: a hat on the cover and a snowdrift along the bottom. You can switch this off in the theme: “Hat and snow in the island”.
+A theme decorates the lyrics of matching songs and comes on by itself. Everything is in **Settings → Lyrics themes**, with a live example below the list.
 
-To make your own, describe it and click **Create a theme**:
+**New Year is built in:** snow on the letters, Santa hats, a tree and a snowdrift. It waits for songs with words like “new year”, “santa” or “christmas” in the title, album, artist or lyrics. The island dresses up too: a hat on the cover and a snowdrift along the bottom. You can switch this off in the theme: “Hat and snow in the island”. If you deleted the theme, a button below the list brings it back.
+
+**Your own theme, in words.** Describe it and click **Create a theme**:
 
 > rain behind the text and a blue glow for sad songs
 
-Change a theme the same way: “remove the gift, make the snow thicker” → **Change**. This needs an [AI key](#smart-assistant). Without one, everything can be changed by hand below the example.
+Change the selected theme the same way: “remove the gift, make the snow thicker” → **Change**. You can undo it. This needs an [AI key](#smart-assistant).
+
+**By hand, without a key.** Select a theme in the list and change it below the example:
+
+- what flies over the text (emoji, or `*` for a soft snowflake), how many, how fast, how big, in front of the text or behind it
+- snow on the letters and the snowdrift along the bottom
+- hats on the letters: Santa's or an emoji of your own
+- the decorations in the corners can be removed
+- the words by which songs are recognised, or the theme for all songs
+
+Changes are saved by themselves. The checkbox next to a theme switches it off, the bin deletes it.
 
 ## Lock screen
 
