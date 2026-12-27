@@ -295,12 +295,18 @@ final class Backlight {
     private typealias SetFn = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
     private typealias GetFn = @convention(c) (AnyObject, Selector, UInt64) -> Float
 
+    private typealias FastFn = @convention(c) (AnyObject, Selector, Float, Int32, Bool, UInt64) -> Bool
+
     private var client: NSObject?
+    private var fastFn: FastFn?
     private var setFn: SetFn?
     private var getFn: GetFn?
     private let setSel = NSSelectorFromString("setBrightness:forKeyboard:")
     private let getSel = NSSelectorFromString("brightnessForKeyboard:")
+    private let fastSel = NSSelectorFromString("setBrightness:fadeSpeed:commit:forKeyboard:")
     private var kbID: UInt64 = 1
+    /// How long the light stays off before it comes back: the lamp needs a moment to go dark
+    private let hold = 0.15
     private let queue = DispatchQueue(label: "aitore.backlight")
     private var gen = 0
     private var base: Float?
@@ -319,25 +325,36 @@ final class Backlight {
            let first = ids.first {
             kbID = first.uint64Value
         }
+        // Private, so only with exactly the arguments we know
+        if let m = class_getInstanceMethod(cls, fastSel), let t = method_getTypeEncoding(m),
+           ["B@:fiBQ", "c@:ficQ"].contains(String(cString: t).filter { !$0.isNumber }) {
+            fastFn = unsafeBitCast(method_getImplementation(m), to: FastFn.self)
+        }
         client = c
     }
 
-    /// Turns the backlight off instantly and fades it back in over fadeMs milliseconds
+    /// Without macOS's own slow fade, which kept the light from ever going dark. `commit`: the level to stay at
+    private func set(_ level: Float, commit: Bool = false) {
+        guard let client = client else { return }
+        if let f = fastFn { _ = f(client, fastSel, level, 0, commit, kbID) } else { _ = setFn?(client, setSel, level, kbID) }
+    }
+
+    /// Turns the backlight off at once, holds it there and fades it back in over fadeMs milliseconds
     func flash(fadeMs: Int) {
-        guard isAvailable, let client = client, let setFn = setFn, let getFn = getFn else { return }
+        guard isAvailable, let client = client, let getFn = getFn else { return }
         queue.async {
             self.gen += 1
             let g = self.gen
             if self.base == nil { self.base = getFn(client, self.getSel, self.kbID) }
             guard let base = self.base, base > 0.01 else { self.base = nil; return }
-            _ = setFn(client, self.setSel, 0, self.kbID)
+            self.set(0)
             let total = Double(max(fadeMs, 50)) / 1000.0
             let steps = max(Int(total / 0.016), 3)
             for i in 1...steps {
-                self.queue.asyncAfter(deadline: .now() + Double(i) * 0.016) {
+                self.queue.asyncAfter(deadline: .now() + self.hold + Double(i) * 0.016) {
                     guard g == self.gen else { return }
                     let p = Float(i) / Float(steps)
-                    _ = setFn(client, self.setSel, base * p, self.kbID)
+                    self.set(base * p, commit: i == steps)
                     if i == steps { self.base = nil }
                 }
             }
@@ -355,11 +372,11 @@ final class Backlight {
 
     /// On quit, restore the original brightness if we are in the middle of a fade
     func restore() {
-        guard isAvailable, let client = client, let setFn = setFn else { return }
+        guard isAvailable else { return }
         queue.sync {
             self.gen += 1
             if let b = self.base {
-                _ = setFn(client, self.setSel, b, self.kbID)
+                self.set(b, commit: true)
                 self.base = nil
             }
         }
