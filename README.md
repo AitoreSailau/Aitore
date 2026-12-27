@@ -14,7 +14,7 @@ A macOS menu bar app that turns the notch into a music player with karaoke, and 
 - **Island** around the notch: hover for seek, previous/next, like, shuffle and repeat, with an equalizer of the real sound. Colours come from the cover; size, buttons and colours are configurable
 - **Karaoke** window with synced lyrics from [LRCLIB](https://lrclib.net): resize it by any edge, click a line to jump to it, make the background fully transparent
 - **Themes** for the lyrics: snow on the letters and Santa hats for New Year songs are built in, others can be described in words (needs your own AI key) or set up by hand
-- **Lock screen**: the cover and the lyrics while the Mac is locked and music plays. The window takes no input; the password field shows as soon as you touch the mouse or a key
+- **Lock screen**: the cover and the lyrics while the Mac is locked and music plays, with the covers before and after it at its sides. Buttons, the bar and the lines answer to the mouse; the password field shows as soon as you touch the mouse or a key
 - **Voice assistant**: "включи альбом …", "play …", "another track". Needs your own Spotify Client ID; an OpenRouter or Anthropic key is optional
 
 ![Lyrics](docs/en/lyrics.jpg)
@@ -74,6 +74,7 @@ If the certificate is ever replaced, installed copies refuse the new builds: ins
 - Players other than Spotify and Apple Music are read from the system's Now Playing (private `MediaRemote`), through a script in the system's `osascript`, and only while something plays sound. It can stop working with a macOS update.
 - The equalizer uses a Core Audio process tap on the player only, and only while music plays. Nothing is recorded.
 - Song title, artist, album and length go to LRCLIB to find lyrics; title and artist go to Apple's public catalogue when a player gives no cover. With an AI key, voice phrases, recent commands, the current track and theme descriptions go to that provider.
+- To count its users, the app sends a random number made up on the Mac to `counter.aitore.workers.dev` at launch and every 10 minutes (code in `counter/`). It can be switched off in Settings → Language.
 - Private APIs mean this app can't be shipped on the App Store.
 
 ## По-русски

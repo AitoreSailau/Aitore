@@ -11,8 +11,6 @@ final class Counter {
     static let shared = Counter()
     /// The address of counter/worker.js; empty: nothing is sent and nothing is shown
     static let address = "https://counter.aitore.workers.dev/"
-    /// Fewer than this are not shown: an empty room looks sad
-    static let fewest = 5
     static let every: TimeInterval = 600
 
     private static let d = UserDefaults.standard
@@ -56,15 +54,15 @@ final class Counter {
         URLSession.shared.dataTask(with: r) { [weak self] data, _, _ in
             // No answer: the last numbers stay
             guard let j = data.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }), let n = j["now"] as? Int, let a = j["all"] as? Int else { return }
-            DispatchQueue.main.async { if Self.isOn { self?.now = n; self?.all = a } }
+            DispatchQueue.main.async { if Self.isOn { self?.now = max(n, 1); self?.all = max(a, 1) } }
         }.resume()
     }
 
     var text: String {
-        [now.flatMap { $0 >= Self.fewest ? tr("%@ сейчас", "\($0)") : nil }, all.map { tr("%@ всего", "\($0)") }]
+        [now.map { tr("%@ сейчас", "\($0)") }, all.map { tr("%@ всего", "\($0)") }]
             .compactMap { $0 }.joined(separator: " · ")
     }
-    var live: Bool { (now ?? 0) >= Self.fewest }
+    var live: Bool { now != nil }
 }
 
 /// The line under the sections of the settings

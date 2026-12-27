@@ -368,9 +368,10 @@ final class Spectrum {
         if loudest > 0 { heardSound(); loudest = 0 }
         if forBeat { BeatFinder.shared.analyse(rate: sampleRate, now: now) }
         guard now - lastFFT >= 1.0 / 24 else { return }
+        let dt = Float(min(now - lastFFT, 0.1))
         lastFFT = now
         transform()
-        bars()
+        bars(dt)
     }
 
     @inline(__always) private func push(_ s: Float) {
@@ -398,7 +399,11 @@ final class Spectrum {
         }
     }
 
-    private func bars() {
+    /// The loudest band of late in dB. A player turned down reaches us quieter too, so the bars are measured
+    /// against this; big drops are followed within seconds, small ones slowly, or quiet passages would not show
+    private var top: Float = -12
+
+    private func bars(_ dt: Float) {
         let half = n / 2
         // Log-spaced bands from 45 Hz to 15 kHz
         let smooth = Float(min(max(smoothness, 0), 100)) / 100
@@ -407,6 +412,7 @@ final class Spectrum {
         let binHz = sampleRate / Float(n)
         let lo: Float = 45, hi: Float = 15000
         let count = Spectrum.bands
+        var dbs = [Float](repeating: 0, count: count)
         for b in 0..<count {
             let f0 = lo * powf(hi / lo, Float(b) / Float(count))
             let f1 = lo * powf(hi / lo, Float(b + 1) / Float(count))
@@ -418,7 +424,14 @@ final class Spectrum {
             // Amplitude in dBFS, tilted up ~3 dB per octave: music has much less energy up high
             var db = 20 * log10f(rms / Float(n) + 1e-9)
             db += 3 * log2f(sqrtf(f0 * f1) / 200)
-            let v = min(max((db + 60) / 48, 0), 1)
+            dbs[b] = db
+        }
+        let peak = dbs.max() ?? -180
+        top = max(peak, top - dt * (1 + 0.25 * max(top - peak, 0)))
+        top = min(max(top, -78), -12)               // from -12 up all as it was; far below it is silence
+        let height = 1 - 0.2 * min((-12 - top) / 40, 1)
+        for b in 0..<count {
+            let v = min(max((dbs[b] - top + 48) / 48, 0), 1) * height
             // Rise and fall eased toward the new value; the smoother, the slower
             let old = levels[b]
             let k = v > old ? attack : release

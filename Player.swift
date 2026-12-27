@@ -93,6 +93,51 @@ struct Reading {
     var art = Art.none
 }
 
+/// The songs in the order they were played, each with its place. Songs get their place as soon as they are
+/// seen, also those skipped before their cover came; `at` is the place of the last one seen.
+struct CoverHistory {
+    struct Cover { var id: String; var image: NSImage?; var colors: [NSColor]? }
+    private(set) var covers: [Int: Cover] = [:]
+    var at = 0
+    private var presses: [(back: Bool, time: Double)] = []
+
+    mutating func pressed(back: Bool, now: Double) { presses.append((back, now)) }
+
+    /// Finds the place of a song that is now playing, or makes one: behind after "back", else ahead
+    mutating func see(_ id: String, now: Double) {
+        presses.removeAll { now - $0.time > 3 }
+        // Answered by this song; one pressed just now may still have its own to come
+        defer { presses.removeAll { now - $0.time > 0.4 } }
+        // The press this song answers: one just now cannot have been answered yet
+        let press = presses.last { now - $0.time > 0.08 } ?? presses.last
+        let side = press.map { $0.back ? -1 : 1 }
+        let near = [1, -1, 2, -2, 3, -3], onSide = side.map { s in (1...12).map { $0 * s } } ?? []
+        if covers.isEmpty { covers[at] = Cover(id: id); return }
+        if covers[at]?.id == id { return }
+        if let d = (onSide + near).first(where: { covers[at + $0]?.id == id }) { at += d } else {
+            let step = side ?? 1
+            // Whatever was known on that side does not follow this song
+            covers = covers.filter { ($0.key - at) * step <= 0 }
+            at += step
+            covers[at] = Cover(id: id)
+        }
+        covers = covers.filter { abs($0.key - at) <= 50 }
+        for k in covers.keys where abs(k - at) > 8 { covers[k]?.image = nil }
+    }
+
+    mutating func picture(_ id: String, at place: Int, _ image: NSImage?, _ colors: [NSColor]?) {
+        guard let i = image, covers[place]?.id == id, abs(place - at) <= 8 else { return }
+        covers[place]?.image = i
+        if let c = colors { covers[place]?.colors = c }
+    }
+
+    /// The song the player says comes next
+    mutating func ahead(_ id: String, _ image: NSImage, _ colors: [NSColor]?) {
+        if covers[at + 1]?.id != id { covers = covers.filter { $0.key <= at } }
+        covers[at + 1] = Cover(id: id, image: image, colors: colors)
+    }
+}
+
 final class Player: ObservableObject {
     @Published private(set) var source = PlayerSource.spotify
     @Published private(set) var running = false
@@ -112,10 +157,10 @@ final class Player: ObservableObject {
 
     /// The covers around the current one for the row on the lock screen: `slot` is the current place,
     /// the one before it holds the song played before, the one after it the next song when it is known
-    struct Cover { var id: String; var image: NSImage? }
-    @Published private(set) var covers: [Int: Cover] = [:]
+    @Published private(set) var covers: [Int: CoverHistory.Cover] = [:]
     @Published private(set) var slot = 0
 
+    private var row = CoverHistory()
     private var pendingID = ""
     private var pendingAlbum = ""
     private var commitTimer: Timer?
@@ -190,6 +235,7 @@ final class Player: ObservableObject {
     private func clear() {
         running = false; playing = false; title = ""; artist = ""; album = ""; duration = 0
         artwork = nil; trackID = ""; pendingID = ""; position = 0; covers = [:]
+        row = CoverHistory(); row.at = slot; commitTimer?.invalidate()
     }
 
     // MARK: Reading
@@ -218,27 +264,48 @@ final class Player: ObservableObject {
         position = r.position; positionStamp = Date()
         repeating = r.repeating
         shuffling = r.shuffling
+        func finish() { if wasPlaying != playing || changed { if playing { updateFeed() } else { handOver() } } }
         let id = s.bundleID + "|" + r.id
-        if id == trackID || id == pendingID {
+        if id == trackID {
+            cancelPending()
             if title != r.title { title = r.title }
             if artist != r.artist { artist = r.artist }
-            if id == trackID { album = r.album } else { pendingAlbum = r.album }
+            album = r.album
             if let l = r.liked { likedPressed = l }
+        } else if id == pendingID {
+            pendingAlbum = r.album
         } else {
             pendingAlbum = r.album
             // New track: wait for its artwork (at most 0.8 s) so cover, text and colour change together
             pendingID = id
+            row.see(id, now: ProcessInfo.processInfo.systemUptime)
+            let place = row.at
+            forward = place >= slot         // before the change: what leaves goes the same way
             commitTimer?.invalidate()
+            if let c = row.covers[place], let i = c.image, let colors = c.colors {      // been here before
+                DispatchQueue.main.async { [weak self] in self?.commit(id: id, reading: r, image: i, colors: colors) }
+                return finish()
+            }
             commitTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
                 self?.commit(id: id, reading: r, image: nil, colors: nil)
             }
             art(r, from: s) { [weak self] img, colors in
                 guard let self = self else { return }
+                self.row.picture(id, at: place, img, colors)
                 if self.pendingID == id { self.commit(id: id, reading: r, image: img, colors: colors) }
                 else if self.trackID == id, self.artwork == nil, let i = img, let c = colors { self.show(i, c) }      // late, still replaces the placeholder
+                else if self.pendingID.isEmpty { withAnimation(.easeInOut(duration: 0.35)) { self.showRow() } }        // skipped meanwhile
             }
         }
-        if wasPlaying != playing || changed { if playing { updateFeed() } else { handOver() } }
+        finish()
+    }
+
+    /// Back at the song on show before the other one appeared
+    private func cancelPending() {
+        guard !pendingID.isEmpty else { return }
+        pendingID = ""; commitTimer?.invalidate(); commitTimer = nil
+        row.see(trackID, now: ProcessInfo.processInfo.systemUptime)
+        slot = row.at; showRow()
     }
 
     private func commit(id: String, reading r: Reading, image: NSImage?, colors: [NSColor]?) {
@@ -252,32 +319,18 @@ final class Player: ObservableObject {
             album = pendingAlbum
             likedPressed = r.liked ?? false
             artwork = image
-            turn(to: id, image)
+            slot = row.at; showRow()
             if let c = colors { setColors(c) }
             trackKey += 1
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.forward = true }
     }
 
     private func show(_ i: NSImage, _ c: [NSColor]) {
-        withAnimation(.easeInOut(duration: 0.35)) { artwork = i; covers[slot]?.image = i; setColors(c) }
+        withAnimation(.easeInOut(duration: 0.35)) { artwork = i; showRow(); setColors(c) }
     }
 
-    /// Moves the row of covers by one: back when the song before it returns, forward otherwise
-    private func turn(to id: String, _ image: NSImage?) {
-        let (s, c) = Self.turned(covers, slot, to: id, image)
-        covers = c; slot = s
-    }
-
-    static func turned(_ covers: [Int: Cover], _ slot: Int, to id: String, _ image: NSImage?) -> (Int, [Int: Cover]) {
-        var c = covers, s = slot
-        if c[s + 1]?.id != id, c[s - 1]?.id == id { s -= 1 } else {
-            if c[s + 1]?.id != id { c = c.filter { $0.key <= s } }      // something else was to come
-            s += 1
-        }
-        c[s] = Cover(id: id, image: image ?? (c[s]?.id == id ? c[s]?.image : nil))
-        return (s, c.filter { abs($0.key - s) <= 2 })
-    }
+    /// The row on the lock screen, from what is known
+    private func showRow() { covers = row.covers.filter { abs($0.key - slot) <= 2 } }
 
     /// Asks Spotify for the next song, to show its cover beside the current one
     func lookAhead(retry: Bool = true) {
@@ -291,10 +344,11 @@ final class Player: ObservableObject {
                 return
             }
             let nextID = PlayerSource.spotify.bundleID + "|" + next
-            if self.covers[self.slot + 1]?.id == nextID { return }
-            self.loadArtwork(url) { [weak self] img, _ in
-                guard let self = self, self.trackID == id, let img = img else { return }
-                withAnimation(.easeInOut(duration: 0.35)) { self.covers[self.slot + 1] = Cover(id: nextID, image: img) }
+            if self.covers[self.slot + 1]?.id == nextID, self.covers[self.slot + 1]?.image != nil { return }
+            self.loadArtwork(url) { [weak self] img, colors in
+                guard let self = self, self.trackID == id, self.pendingID.isEmpty, let img = img else { return }
+                self.row.ahead(nextID, img, colors)
+                withAnimation(.easeInOut(duration: 0.35)) { self.showRow() }
             }
         }
     }
@@ -436,6 +490,7 @@ final class Player: ObservableObject {
         let state = info["Player State"] as? String ?? ""
         let id = "com.spotify.client|" + (info["Track ID"] as? String ?? "")
         if source == .spotify, hasTrack, state != "Stopped", id == trackID {
+            cancelPending()
             // The same track: everything needed is in the message
             let was = playing
             playing = state == "Playing"
@@ -557,8 +612,9 @@ final class Player: ObservableObject {
         updateFeed()
     }
 
-    func next() { forward = true; command("next track", "next track", .next) }
-    func previous() { forward = false; command("previous track", "back track", .previous) }
+    func next() { press(back: false); command("next track", "next track", .next) }
+    private func press(back: Bool) { row.pressed(back: back, now: ProcessInfo.processInfo.systemUptime) }
+    func previous() { press(back: true); command("previous track", "back track", .previous) }
 
     func seek(_ seconds: Double) {
         let s = max(0, min(seconds, duration)), set = String(format: "set player position to %.2f", locale: Locale(identifier: "en_US_POSIX"), s)
@@ -609,7 +665,7 @@ final class Player: ObservableObject {
         // Only well-formed URIs reach the script
         guard uri.range(of: "^spotify:((track|album|playlist|artist):[A-Za-z0-9]+|user:[A-Za-z0-9._-]+:collection)$", options: .regularExpression) != nil else { return }
         if source != .spotify, playing { playPause() }        // not two songs at once
-        forward = true
+        press(back: false)
         run("tell application \"Spotify\" to play track \"\(uri)\"", in: .spotify)
     }
 
