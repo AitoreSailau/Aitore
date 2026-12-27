@@ -1289,6 +1289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+Keychain.serve(CommandLine.arguments)
 Welcome.decide()            // before anything writes a setting
 let app = NSApplication.shared
 let delegate = AppDelegate()

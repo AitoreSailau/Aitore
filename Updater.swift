@@ -179,6 +179,9 @@ final class Updater {
             return bail(tr("подпись обновления не совпадает с подписью приложения"))
         }
 
+        _ = Updater.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", newApp.path])
+        Keychain.handOver(to: newApp)
+
         // Wait for this process to exit, swap the bundles (rolling back on failure), relaunch
         let script = """
         OLD="$1"; NEW="$2"; WORK="$3"; PID="$4"

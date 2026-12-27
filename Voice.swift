@@ -16,26 +16,121 @@ import Security
 
 // MARK: Keychain
 
+/// Without a paid developer certificate macOS ties an item to the exact build that made it: any other build has to
+/// ask for the login password, after every update again, and may not even replace the item. So every build keeps
+/// items of its own, and before an update the old build gives its secrets to the new one through a pipe.
+/// Nothing is written to disk or shown in the process list.
 enum Keychain {
-    private static let service = "sabina.spotify"
+    private static let legacy = "sabina.spotify"             // up to 2.1
+    private static let accounts = ["refresh", "anthropic"]
+    private static let mark = "keyService"                   // whose items are the current ones
+
+    /// "aitore.keys." and the hash of this very build
+    private static let own: String = {
+        var code: SecCode?, still: SecStaticCode?, info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let c = code, SecCodeCopyStaticCode(c, [], &still) == errSecSuccess, let s = still,
+              SecCodeCopySigningInformation(s, [], &info) == errSecSuccess,
+              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return "aitore.keys" }
+        return "aitore.keys." + hash.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }()
+    private static var moved = false
 
     static func get(_ account: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account, kSecReturnData as String: true]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
+        move()
+        return read(own, account).value
     }
 
     static func set(_ account: String, _ value: String?) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: account]
-        guard let v = value, let d = v.data(using: .utf8) else { SecItemDelete(q as CFDictionary); return }
+        move()
+        write(own, account, value)
+        UserDefaults.standard.set(own, forKey: mark)
+    }
+
+    /// Takes over what an older build has left behind. macOS asks here if that build could not hand it over;
+    /// after a refusal the items stay where they are until the next launch
+    private static func move() {
+        guard !moved else { return }
+        moved = true
+        let old = UserDefaults.standard.string(forKey: mark) ?? legacy
+        guard old != own else { return }
+        for a in accounts {
+            let (value, status) = read(old, a)
+            if let v = value { write(own, a, v) } else if status != errSecItemNotFound { return }
+        }
+        UserDefaults.standard.set(own, forKey: mark)
+        // Not worth a question if macOS refuses: nobody reads them any more
+        SecKeychainSetUserInteractionAllowed(false)
+        for a in accounts { write(old, a, nil) }
+        SecKeychainSetUserInteractionAllowed(true)
+    }
+
+    private static func query(_ service: String, _ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    private static func read(_ service: String, _ account: String) -> (value: String?, status: OSStatus) {
+        var q = query(service, account), out: AnyObject?
+        q[kSecReturnData as String] = true
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return ((out as? Data).flatMap { String(data: $0, encoding: .utf8) }, status)
+    }
+
+    private static func write(_ service: String, _ account: String, _ value: String?) {
+        var q = query(service, account)
+        guard let d = value?.data(using: .utf8) else { SecItemDelete(q as CFDictionary); return }
         if SecItemUpdate(q as CFDictionary, [kSecValueData as String: d] as CFDictionary) == errSecSuccess { return }
-        var add = q
-        add[kSecValueData as String] = d
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        q[kSecValueData as String] = d
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
+    }
+
+    // MARK: Between two builds
+
+    /// `app` must have passed the signature check. Never asks anything; if it fails, all stays as it was
+    @discardableResult static func handOver(to app: URL) -> Bool {
+        SecKeychainSetUserInteractionAllowed(false)
+        defer { SecKeychainSetUserInteractionAllowed(true) }
+        guard UserDefaults.standard.string(forKey: mark) == own, let name = Bundle(url: app)?.executableURL else { return false }
+        var secrets: [String: String] = [:]
+        for a in accounts { secrets[a] = read(own, a).value }
+        guard !secrets.isEmpty, let data = try? JSONEncoder().encode(secrets) else { return false }
+        let p = Process(), pipe = Pipe(), done = DispatchSemaphore(value: 0)
+        p.executableURL = name
+        p.arguments = ["--take-keys"]
+        p.standardInput = pipe
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { _ in done.signal() }
+        do { try p.run() } catch { return false }
+        // One short line fits into the pipe even if nobody reads it; writing to a program that has left must not end this one
+        signal(SIGPIPE, SIG_IGN)
+        try? pipe.fileHandleForWriting.write(contentsOf: data)
+        try? pipe.fileHandleForWriting.close()
+        guard done.wait(timeout: .now() + 10) == .success else { p.terminate(); return false }
+        guard p.terminationStatus == 0 else { return false }
+        for a in accounts { write(own, a, nil) }
+        return true
+    }
+
+    /// Started by the previous build or by a script that installs a build: does its work and leaves
+    static func serve(_ arguments: [String]) {
+        switch arguments.dropFirst().first {
+        case "--take-keys":
+            SecKeychainSetUserInteractionAllowed(false)
+            guard let s = try? JSONDecoder().decode([String: String].self, from: FileHandle.standardInput.readDataToEndOfFile()) else { exit(1) }
+            for a in accounts {
+                write(own, a, s[a])
+                if read(own, a).value != s[a] { exit(1) }
+            }
+            UserDefaults.standard.set(own, forKey: mark)
+            UserDefaults.standard.synchronize()
+            exit(0)
+        case "--give-keys":
+            guard arguments.count == 3 else { exit(1) }
+            let app = URL(fileURLWithPath: arguments[2])
+            exit(Updater.signatureMatchesRunningApp(app) && handOver(to: app) ? 0 : 1)
+        default: return
+        }
     }
 }
 

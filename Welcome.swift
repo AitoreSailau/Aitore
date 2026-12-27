@@ -1,16 +1,17 @@
 import Cocoa
 import SwiftUI
+import Combine
 import Speech
 import AVFoundation
 
 // MARK: - The first launch
 //
-// Seven short steps, each can be skipped: hello, the island, the lyrics and their themes, permissions, Spotify, the smart assistant, done.
-// Shown once and only to new users, later from the settings. Always dark. Nothing is asked of macOS without a
+// Eight short steps, each can be skipped: hello, what the app does, the island, the lyrics and their themes, permissions, Spotify, the smart assistant, done.
+// Shown once to everybody, new or updated, later from the settings. Always dark. Nothing is asked of macOS without a
 // click. Access to the keyboard makes the app start anew, so the step is stored and the welcome goes on there.
 
 final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
-    enum Step: Int, CaseIterable { case hello, island, karaoke, access, spotify, brain, done }
+    enum Step: Int, CaseIterable { case hello, features, island, karaoke, access, spotify, brain, done }
     enum Access: CaseIterable { case keys, voice, sound, music }
 
     // MARK: Whether to show it
@@ -20,17 +21,24 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     private static var current: Welcome?
     private static var waiting: (() -> Void)?
 
-    /// The step to begin with, or -1. A new user has no settings at all and has not let the app see the keyboard;
-    /// after an update there is at least the mark that the updater left
-    static func firstStep(saved: Int?, settings: [String], keys: Bool) -> Int {
-        if let s = saved { return Step(rawValue: s) == nil ? -1 : s }
-        return keys || settings.contains { !$0.hasPrefix("Apple") } ? -1 : 0
+    /// The step to begin with, or -1 when it has been seen
+    static func firstStep(saved: Int?) -> Int {
+        guard let s = saved else { return 0 }
+        return Step(rawValue: s) == nil ? -1 : s
     }
+
+    /// A new user has no settings at all and has not let the app see the keyboard;
+    /// after an update there is at least the mark that the updater left
+    static func isNew(settings: [String], keys: Bool) -> Bool { !keys && !settings.contains { !$0.hasPrefix("Apple") } }
+    private static var new = false
 
     /// Before anything writes a setting
     static func decide() {
         let domain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
-        saved = firstStep(saved: saved, settings: Array(domain.keys), keys: CGPreflightListenEventAccess())
+        // Begun by a new user and going on after the restart: still new
+        new = isNew(settings: domain.keys.filter { $0 != key }, keys: CGPreflightListenEventAccess()) || store.bool(forKey: "welcomeNew") && saved != -1
+        if new { store.set(true, forKey: "welcomeNew") }
+        saved = firstStep(saved: saved)
     }
 
     private static var saved: Int? {
@@ -42,16 +50,17 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
     static var isOn: Bool { (saved ?? -1) >= 0 }
 
     /// The island may not listen to the player yet: macOS would ask, and nobody has clicked
-    static var quiet: Bool { isOn && !soundAsked && soundAccess != 0 }
+    static var quiet: Bool { new && isOn && !soundAsked && soundAccess != 0 }
     private static var soundAsked = false
 
     /// The island looks for the players at once and macOS asks about them: not over the first page
     static func afterHello(_ start: @escaping () -> Void) {
-        if saved == Step.hello.rawValue { waiting = start } else { start() }
+        if new, saved == Step.hello.rawValue { waiting = start } else { start() }
     }
 
     static func showIfNew() {
-        if isOn { open(Step(rawValue: saved ?? 0) ?? .hello) }
+        // After an update somebody may be typing elsewhere: the window comes, the keyboard stays where it is
+        if isOn { open(Step(rawValue: saved ?? 0) ?? .hello, quietly: !new) }
     }
 
     /// From the settings, at any time
@@ -59,12 +68,12 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
         if let w = current { w.front() } else { open(.hello) }
     }
 
-    private static func open(_ step: Step) {
+    private static func open(_ step: Step, quietly: Bool = false) {
         let w = Welcome()
         current = w
         w.makeWindow()
         w.go(step)
-        w.front()
+        if quietly { w.window?.orderFrontRegardless() } else { w.front() }
     }
 
     // MARK: State
@@ -149,6 +158,10 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
         if let s = Step(rawValue: step.rawValue + 1) { go(s) } else { finish() }
     }
 
+    func back() {
+        if step == .spotify, guide { go(.spotify) } else if let s = Step(rawValue: step.rawValue - 1) { go(s) }
+    }
+
     /// The Return key: first what is typed in, then the next step
     func enter() {
         if step == .spotify, guide, !loggedIn, !clientID.isEmpty { login() }
@@ -160,6 +173,7 @@ final class Welcome: NSObject, ObservableObject, NSWindowDelegate {
         // The switch on the last page was the question
         if step == .done { Self.store.set(true, forKey: "askedStartup") }
         Self.saved = -1
+        Self.store.removeObject(forKey: "welcomeNew")
         timer?.invalidate(); timer = nil
         probe?.stop(); probe = nil
         NotificationCenter.default.removeObserver(self)
@@ -330,14 +344,13 @@ private final class WelcomeWindow: NSWindow {
 private enum Glow {
     static let orange = Color(red: 1, green: 0.70, blue: 0.49), pink = Color(red: 1, green: 0.49, blue: 0.58)
     static let violet = Color(red: 0.78, green: 0.48, blue: 0.94), blue = Color(red: 0.50, green: 0.64, blue: 1)
-    static let text = Color(red: 0.76, green: 0.74, blue: 0.81), ink = Color(red: 0.09, green: 0.04, blue: 0.09)
-    static let back = Color(red: 0.027, green: 0.024, blue: 0.043), card = Color(red: 0.09, green: 0.078, blue: 0.122)
+    static let text = Color(red: 0.76, green: 0.74, blue: 0.81)
+    static let back = Color(red: 0.027, green: 0.024, blue: 0.043)
+    static let cream = Color(red: 0.95, green: 0.91, blue: 0.85), coral = Color(red: 1, green: 0.60, blue: 0.53)
     static let green = Color(red: 0.36, green: 0.85, blue: 0.55), player = Color(red: 0.96, green: 0.52, blue: 0.33)
     /// Across the whole window
     static let line = LinearGradient(stops: [.init(color: orange, location: 0.1), .init(color: pink, location: 0.35),
                                              .init(color: violet, location: 0.62), .init(color: blue, location: 0.9)], startPoint: .leading, endPoint: .trailing)
-    static let button = LinearGradient(stops: [.init(color: orange, location: 0), .init(color: pink, location: 0.55), .init(color: violet, location: 1)],
-                                       startPoint: .leading, endPoint: .trailing)
 
     /// A soft spot of light, cheaper than a blur
     static func spot(_ c: Color, _ o: Double, _ w: CGFloat, _ h: CGFloat, x: CGFloat, y: CGFloat) -> some View {
@@ -350,49 +363,156 @@ private enum Glow {
     }
 }
 
+/// The face of a printed magazine; comes with macOS
+private func serif(_ size: CGFloat, italic: Bool = false) -> Font { .custom(italic ? "PTSerif-Italic" : "PTSerif-Regular", fixedSize: size) }
+
 private struct MainButton: ButtonStyle {
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 14, weight: .semibold)).foregroundColor(Glow.ink).lineLimit(1).fixedSize()
-            .padding(.horizontal, 20).frame(height: 34)
-            .background(Glow.button).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .brightness(c.isPressed ? -0.1 : 0)
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
+    private struct Face: View {
+        let c: ButtonStyleConfiguration
+        @State private var over = false
+        var body: some View {
+            c.label.font(serif(16)).foregroundColor(Glow.back).lineLimit(1).fixedSize()
+                .padding(.horizontal, 21).frame(height: 38).background(Capsule().fill(Glow.cream))
+                .shadow(color: Glow.coral.opacity(over ? 0.55 : 0), radius: 14)
+                .scaleEffect(c.isPressed ? 0.96 : over && !Welcome.still ? 1.04 : 1)
+                .animation(.spring(response: 0.3, dampingFraction: 0.65), value: over).animation(.easeOut(duration: 0.12), value: c.isPressed)
+                .onHover { over = $0 }
+        }
     }
 }
 
+/// Underlined words; under the mouse the line is drawn anew
 private struct SoftButton: ButtonStyle {
-    @Environment(\.isEnabled) private var on
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: 13, weight: .medium)).foregroundColor(.white.opacity(on ? 1 : 0.4)).lineLimit(1).fixedSize()
-            .padding(.horizontal, 14).frame(height: 28)
-            .background(Color.white.opacity(c.isPressed ? 0.24 : 0.14)).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
+    private struct Face: View {
+        let c: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var on
+        @State private var line: CGFloat = 1
+        var body: some View {
+            c.label.font(serif(15)).foregroundColor(Glow.cream.opacity(!on ? 0.4 : c.isPressed ? 0.6 : 1)).lineLimit(1).fixedSize()
+                .padding(.bottom, 3)
+                .overlay(alignment: .bottom) { Rectangle().fill(Glow.coral.opacity(on ? 1 : 0.35)).frame(height: 1).scaleEffect(x: line, anchor: .leading) }
+                .padding(.vertical, 5).contentShape(Rectangle())
+                .onHover { over in
+                    guard over, on, !Welcome.still else { return }
+                    line = 0
+                    withAnimation(.easeOut(duration: 0.35)) { line = 1 }
+                }
+        }
     }
 }
 
 private struct QuietButton: ButtonStyle {
     var size: CGFloat
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.font(.system(size: size)).foregroundColor(Glow.text.opacity(c.isPressed ? 0.6 : 1)).lineLimit(1).fixedSize()
-            .padding(6).contentShape(Rectangle())
+    func makeBody(configuration c: Configuration) -> some View { Face(c: c, size: size) }
+    private struct Face: View {
+        let c: ButtonStyleConfiguration, size: CGFloat
+        @State private var over = false
+        var body: some View {
+            c.label.font(serif(size, italic: true)).foregroundColor(over ? Glow.cream : Glow.text).opacity(c.isPressed ? 0.6 : 1).lineLimit(1).fixedSize()
+                .padding(6).contentShape(Rectangle())
+                .animation(.easeOut(duration: 0.15), value: over).onHover { over = $0 }
+        }
+    }
+}
+
+/// Comes up into its place, one after another
+private struct Rise: ViewModifier {
+    let turn: Double
+    @State private var here = Welcome.still
+    func body(content: Content) -> some View {
+        content.opacity(here ? 1 : 0).offset(y: here ? 0 : 16)
+            .onAppear { withAnimation(.spring(response: 0.6, dampingFraction: 0.82).delay(0.06 + turn * 0.07)) { here = true } }
+    }
+}
+
+/// A title whose words appear out of a blur; *these words* are in italics
+private struct Headline: View {
+    let text: String
+    var size: CGFloat = 44
+    @State private var here = Welcome.still
+
+    private var words: [(text: String, italic: Bool)] {
+        text.components(separatedBy: "*").enumerated().flatMap { n, part in
+            part.split(separator: " ").map { (String($0), n % 2 == 1) }
+        }
+    }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: size * 0.23) {
+            ForEach(Array(words.enumerated()), id: \.offset) { n, w in
+                Text(w.text).font(serif(size, italic: w.italic)).tracking(-size * 0.022).foregroundColor(Glow.cream).fixedSize()
+                    .blur(radius: here ? 0 : 9).opacity(here ? 1 : 0).offset(y: here ? 0 : size * 0.35)
+                    .animation(Welcome.still ? nil : .easeOut(duration: 0.65).delay(Double(n) * 0.1), value: here)
+            }
+        }
+        .onAppear { here = true }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text.replacingOccurrences(of: "*", with: "")).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Words to choose from; the line slides to the chosen one
+private struct Choice: View {
+    let titles: [String], chosen: Int
+    let pick: (Int) -> Void
+    @Namespace private var place
+
+    var body: some View {
+        HStack(spacing: 20) {
+            ForEach(Array(titles.enumerated()), id: \.offset) { n, t in
+                Button { pick(n) } label: {
+                    Text(t).font(serif(15)).foregroundColor(n == chosen ? Glow.cream : Glow.text).lineLimit(1).fixedSize().padding(.bottom, 3)
+                        .overlay(alignment: .bottom) {
+                            if n == chosen { Rectangle().fill(Glow.coral).frame(height: 1).matchedGeometryEffect(id: "line", in: place) }
+                        }
+                        .padding(.vertical, 5).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(n == chosen ? .isSelected : [])
+            }
+        }
+        .animation(Welcome.still ? nil : .spring(response: 0.38, dampingFraction: 0.8), value: chosen)
+    }
+}
+
+/// A numbered line of the list: what, why and maybe a button
+private struct Item<V: View>: View {
+    let n: Int, name: String
+    var why: String?
+    var size: CGFloat = 18
+    @ViewBuilder let control: () -> V
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text("\(n)").font(serif(28, italic: true)).foregroundColor(Glow.coral).frame(width: 26, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(serif(size)).foregroundColor(Glow.cream).lineLimit(1)
+                if let w = why { Text(w).sub(size - 4).lineLimit(1).minimumScaleFactor(0.85) }
+            }
+            Spacer(minLength: 8)
+            control()
+        }
+        .modifier(Rise(turn: Double(n) + 1.5))
+    }
+}
+
+/// Draws itself
+private struct Tick: View {
+    @State private var drawn = Welcome.still
+    var body: some View {
+        Path { p in p.move(to: CGPoint(x: 1, y: 8)); p.addLine(to: CGPoint(x: 6, y: 13)); p.addLine(to: CGPoint(x: 16, y: 1)) }
+            .trim(from: 0, to: drawn ? 1 : 0).stroke(Glow.green, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            .frame(width: 17, height: 14)
+            .onAppear { withAnimation(.easeOut(duration: 0.45).delay(0.15)) { drawn = true } }
     }
 }
 
 private extension View {
     func field(_ width: CGFloat) -> some View {
-        textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 10).frame(width: width, height: 28)
-            .background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.14)))
+        textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 2).frame(width: width, height: 28)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.35)).frame(height: 1) }
     }
-    func panel(_ r: CGFloat = 14) -> some View {
-        background(Glow.card).clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.white.opacity(0.11)))
-    }
-    func sub(_ size: CGFloat) -> some View { font(.system(size: size)).foregroundColor(Glow.text) }
-}
-
-private extension Text {
-    func title(_ size: CGFloat, _ tracking: CGFloat = 0) -> some View {
-        font(.system(size: size, weight: .bold)).tracking(tracking).foregroundColor(.white).lineLimit(1)
-    }
+    func sub(_ size: CGFloat) -> some View { font(serif(size)).foregroundColor(Glow.text) }
 }
 
 // MARK: - The window
@@ -400,11 +520,12 @@ private extension Text {
 struct WelcomeView: View {
     static let size = CGSize(width: 760, height: 520)
     @ObservedObject var w: Welcome
+    @State private var breath = false
 
     var body: some View {
         ZStack(alignment: .top) {
             Glow.back
-            light
+            light.onAppear { if !Welcome.still { withAnimation(.easeInOut(duration: 7).repeatForever(autoreverses: true)) { breath = true } } }
             ZStack(alignment: .top) { page }
                 .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
                 .id(w.step.rawValue * 2 + (w.guide ? 1 : 0))
@@ -419,12 +540,13 @@ struct WelcomeView: View {
     private var change: AnyTransition {
         if Welcome.still { return .opacity }
         let d: CGFloat = w.forward ? 1 : -1
-        return .asymmetric(insertion: .offset(x: 60 * d).combined(with: .opacity), removal: .offset(x: -60 * d).combined(with: .opacity))
+        return .asymmetric(insertion: .offset(x: 24 * d).combined(with: .opacity), removal: .offset(x: -70 * d).combined(with: .opacity))
     }
 
     @ViewBuilder private var page: some View {
         switch w.step {
         case .hello: HelloPage(w: w)
+        case .features: FeaturesPage()
         case .island: IslandPage(w: w)
         case .karaoke: KaraokePage()
         case .access: AccessPage(w: w)
@@ -439,33 +561,32 @@ struct WelcomeView: View {
         let big = w.step == .hello, y: CGFloat = big ? 170 : w.step == .island ? 155 : 140, far: CGFloat = big ? 175 : 100
         return ZStack {
             Glow.spot(Color(red: 1, green: 0.42, blue: 0.48), big ? 0.44 : 0.26, big ? 640 : 480, big ? 560 : 380, x: 380 - far - (big ? 0 : 20), y: y)
+                .offset(x: breath ? 34 : -22, y: breath ? 20 : -10)
             Glow.spot(Color(red: 0.48, green: 0.33, blue: 0.91), big ? 0.58 : 0.40, big ? 640 : 500, big ? 560 : 380, x: 380 + far, y: y)
+                .offset(x: breath ? -30 : 24, y: breath ? -12 : 22)
         }
     }
 
     private var frameButtons: some View {
         ZStack {
             if w.step != .done {
-                Button(tr("Пропустить всё")) { w.finish() }.buttonStyle(QuietButton(size: 13))
+                Button(tr("Пропустить всё")) { w.finish() }.buttonStyle(QuietButton(size: 14.5))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(.top, 12).padding(.trailing, 16)
             }
-            HStack(spacing: 7) {
-                ForEach(Welcome.Step.allCases, id: \.rawValue) { s in
-                    Button { w.go(s) } label: {
-                        Capsule().fill(Color.white.opacity(s == w.step ? 1 : 0.27)).frame(width: s == w.step ? 20 : 6, height: 6)
-                            .padding(.vertical, 8).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tr("Шаг %@", "\(s.rawValue + 1)"))
+            HStack(spacing: 2) {
+                if w.step != .hello {
+                    Button { w.back() } label: { Text("‹") }.buttonStyle(QuietButton(size: 21)).accessibilityLabel(tr("Назад")).offset(y: -1.5)
                 }
+                Text(tr("%@ из %@", "\(w.step.rawValue + 1)", "\(Welcome.Step.allCases.count)")).sub(15)
+                    .id(w.step).transition(.opacity)
             }
-            .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 28)
+            .frame(height: 38).frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 22)
             HStack {
-                if w.step != .hello, w.step != .done { Button(tr("Пропустить")) { w.skip() }.buttonStyle(QuietButton(size: 14)) }
+                if w.step != .hello, w.step != .done { Button(tr("Пропустить")) { w.skip() }.buttonStyle(QuietButton(size: 15)) }
                 Spacer()
                 Button(mainTitle) { w.next() }.buttonStyle(MainButton())
             }
-            .frame(maxHeight: .infinity, alignment: .bottom).padding(.leading, 22).padding(.trailing, 26).padding(.bottom, 22)
+            .frame(maxHeight: .infinity, alignment: .bottom).padding(.leading, 42).padding(.trailing, 40).padding(.bottom, 22)
         }
     }
 
@@ -479,37 +600,26 @@ struct WelcomeView: View {
 
 private struct HelloPage: View {
     @ObservedObject var w: Welcome
+    @State private var here = Welcome.still
+    @State private var born = Date()
 
     var body: some View {
         ZStack(alignment: .top) {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: Welcome.still)) { t in
-                Canvas { c, size in Self.bars(&c, size, Welcome.still ? 0 : t.date.timeIntervalSinceReferenceDate) }
+                Canvas { c, size in Self.bars(&c, size, Welcome.still ? 0 : t.date.timeIntervalSinceReferenceDate, age: Welcome.still ? 9 : t.date.timeIntervalSince(born)) }
             }
             .frame(height: 340)
             .accessibilityHidden(true)
-            AppIcon(size: 156).padding(.top, 92)
-            Text(tr("Здравствуйте, это Aitore")).title(40, -0.8).padding(.top, 270)
-            Text(tr("Музыка у выреза вашего Mac")).sub(17).padding(.top, 327)
-            HStack(spacing: 0) {
-                language(.russian, on: !Language.isEnglish)
-                language(.english, on: Language.isEnglish)
-            }
-            .padding(3).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.top, 376)
+            AppIcon(size: 156).scaleEffect(here ? 1 : 0.6).opacity(here ? 1 : 0).padding(.top, 92)
+                .onAppear { withAnimation(.spring(response: 0.7, dampingFraction: 0.62).delay(0.1)) { here = true } }
+            Headline(text: tr("Здравствуйте, *это Aitore*"), size: 50).padding(.top, 266)
+            Text(tr("Музыка у выреза вашего Mac")).sub(18).modifier(Rise(turn: 5)).padding(.top, 337)
+            Choice(titles: [Language.russian, .english].map { $0.title }, chosen: Language.isEnglish ? 1 : 0) { w.choose($0 == 0 ? .russian : .english) }
+                .modifier(Rise(turn: 7)).padding(.top, 382)
         }
     }
 
-    private func language(_ l: Language, on: Bool) -> some View {
-        Button { w.choose(l) } label: {
-            Text(l.title).font(.system(size: 13, weight: .medium)).foregroundColor(.white).frame(width: 90, height: 27)
-                .background(Color.white.opacity(on ? 0.17 : 0)).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private static func bars(_ c: inout GraphicsContext, _ size: CGSize, _ time: Double) {
+    private static func bars(_ c: inout GraphicsContext, _ size: CGSize, _ time: Double, age: Double) {
         let g = Gradient(stops: [.init(color: Glow.orange, location: 0.1), .init(color: Glow.pink, location: 0.35),
                                  .init(color: Glow.violet, location: 0.62), .init(color: Glow.blue, location: 0.9)])
         let fill = GraphicsContext.Shading.linearGradient(g, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
@@ -517,7 +627,10 @@ private struct HelloPage: View {
             let k = Double(i), d = abs(k - 19) / 19
             let beat = 1 + 0.13 * sin(time * 2.3 + k * 0.9) + 0.09 * sin(time * 3.7 - k * 0.5)
             let h = 24 + 190 * pow(1 - d, 1.4) * (0.55 + 0.45 * abs(sin(k * 1.7))) * beat
-            let tall = min(h, 208)               // not into the title
+            // Runs out from the middle to the edges at first
+            let t = min(max((age - 0.25 - d * 0.7) / 0.6, 0), 1), grown = 1 - pow(1 - t, 3)
+            let tall = min(h, 208) * grown       // not into the title
+            guard tall > 1 else { continue }
             c.opacity = 0.28 + 1.2 * d * (1 - d)
             c.fill(Path(roundedRect: CGRect(x: k * 20 - 5, y: 170 - tall / 2, width: 9, height: tall), cornerRadius: 4.5), with: fill)
         }
@@ -532,11 +645,46 @@ private struct AppIcon: View {
     }
 }
 
-// MARK: 2. The island
+// MARK: 2. What the app does
+
+/// Like the contents of a magazine
+private struct FeaturesPage: View {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            Headline(text: tr("Что умеет *Aitore*"), size: 48).padding(.top, 52)
+            HStack(alignment: .top, spacing: 34) {
+                VStack(spacing: 0) {
+                    row(1, tr("Островок"), tr("Плеер у выреза: пауза, перемотка, лайк"))
+                    row(2, tr("Караоке"), tr("Текст песни строка за строкой, с темами"))
+                    row(3, tr("Экран блокировки"), tr("Обложка и караоке на закрытом Mac"))
+                    row(4, tr("Эквалайзер"), tr("Двигается под настоящий звук песни"))
+                }
+                VStack(spacing: 0) {
+                    row(5, tr("Голос"), tr("Скажите «Включи…», найдёт в Spotify"))
+                    row(6, tr("Умный помощник"), tr("Понимает просьбы своими словами"))
+                    row(7, tr("Вибрация"), tr("Трекпад отвечает на Enter и пробел"))
+                    row(8, tr("Подсветка"), tr("Клавиши гаснут и плавно загораются"))
+                }
+            }
+            .padding(.top, 134)
+            Text(tr("Работает со Spotify, Apple Music, Яндекс Музыкой и музыкой в браузере")).font(serif(15, italic: true)).foregroundColor(Glow.text)
+                .modifier(Rise(turn: 11)).padding(.top, 416)
+        }
+        .padding(.horizontal, 48)
+    }
+
+    private func row(_ n: Int, _ name: String, _ what: String) -> some View {
+        Item(n: n, name: name, why: what, size: 18) { EmptyView() }.frame(width: 315, height: 66)
+    }
+}
+
+// MARK: 3. The island
 
 private struct IslandPage: View {
     @ObservedObject var w: Welcome
     @State private var drawn = Welcome.still
+    @State private var arrows = Welcome.still
 
     /// Where the arrows begin and end
     struct Spots: PreferenceKey {
@@ -547,7 +695,7 @@ private struct IslandPage: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            player
+            player.offset(y: drawn ? 0 : -210).animation(Welcome.still ? nil : .spring(response: 0.6, dampingFraction: 0.8), value: drawn)
             HStack(spacing: 14) {
                 card("like", tr("Лайк"), Glow.pink) { Image(systemName: "heart.fill").font(.system(size: 34)).foregroundColor(Glow.pink) }
                 card("lyrics", tr("Текст песни"), nil) { lyrics }
@@ -565,14 +713,14 @@ private struct IslandPage: View {
                 }
             }
             .padding(.top, 262)
-            Text(tr("Наведите мышь на вырез, и откроется плеер")).font(.system(size: 19, weight: .semibold)).foregroundColor(.white).padding(.top, 411)
+            Headline(text: tr("Наведите мышь на вырез, *и откроется плеер*"), size: 23).padding(.top, 408)
         }
         .frame(width: WelcomeView.size.width, height: WelcomeView.size.height, alignment: .top)
         .overlayPreferenceValue(Spots.self) { spots in
             GeometryReader { g in
                 ForEach(Self.names, id: \.self) { n in
                     if let a = spots[n], let b = spots[n + ".card"] {
-                        Pointer(from: g[a], to: g[b]).trim(from: 0, to: drawn ? 1 : 0)
+                        Pointer(from: g[a], to: g[b]).trim(from: 0, to: arrows ? 1 : 0)
                             .stroke(Glow.line, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                             .shadow(color: Glow.pink.opacity(0.75), radius: 5)
                     }
@@ -580,7 +728,7 @@ private struct IslandPage: View {
             }
             .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .onAppear { withAnimation(.easeInOut(duration: 0.8).delay(0.2)) { drawn = true } }
+        .onAppear { drawn = true; withAnimation(.easeInOut(duration: 0.8).delay(0.4)) { arrows = true } }
     }
 
     /// A ring around the button, a line to the card and the tip
@@ -605,10 +753,12 @@ private struct IslandPage: View {
                 picture()
             }
             .frame(width: 160, height: 83).clipped()
-            Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundColor(.white).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(serif(15, italic: true)).foregroundColor(Glow.cream).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 6).frame(height: 45)
         }
-        .panel()
+        .background(Color.black.opacity(0.35)).clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Glow.cream.opacity(0.22)))
+        .modifier(Rise(turn: 2 + Double(Self.names.firstIndex(of: name) ?? 0)))
         .anchorPreference(key: Spots.self, value: .bounds) { [name + ".card": $0] }
     }
 
@@ -707,17 +857,24 @@ private struct SampleCover: View {
 private struct SampleBars: View {
     let height: CGFloat, width: CGFloat
     var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: Welcome.still)) { t in
+            bars(Welcome.still ? 0 : t.date.timeIntervalSinceReferenceDate)
+        }
+        .frame(height: height)
+    }
+
+    private func bars(_ time: Double) -> some View {
         HStack(spacing: width * 0.8) {
             ForEach(0..<5, id: \.self) { i in
                 Capsule().fill([Glow.orange, Glow.pink, Color(red: 0.91, green: 0.49, blue: 0.75), Glow.violet, Glow.blue][i])
-                    .frame(width: width, height: height * [0.45, 0.8, 1, 0.7, 0.4][i])
+                    .frame(width: width, height: height * [0.45, 0.8, 1, 0.7, 0.4][i] * (0.75 + 0.25 * sin(time * (5 + Double(i % 3)) + Double(i) * 1.9)))
             }
         }
         .frame(height: height)
     }
 }
 
-// MARK: 3. Permissions
+// MARK: 4. The lyrics and their themes
 
 private struct KaraokePage: View {
     private enum Look: CaseIterable {
@@ -741,28 +898,31 @@ private struct KaraokePage: View {
         }
     }
     @State private var look = Look.newYear
+    @State private var line = 1
     @StateObject private var sample = Lyrics.sample()
+    private let beat = Timer.publish(every: 2.2, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(tr("Караоке в вашем стиле")).title(30).padding(.top, 50)
-            Text(tr("Темы украшают текст песен")).sub(15).padding(.top, 6)
-            HStack(alignment: .top, spacing: 22) {
-                VStack(spacing: 12) {
-                    preview
-                    HStack(spacing: 0) { ForEach(Look.allCases, id: \.self) { choice($0) } }
-                        .padding(3).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                VStack(spacing: 9) {
-                    row("textformat", tr("Откройте текст"), tr("Кнопка TT на островке"), Glow.orange)
-                    row("sparkles", tr("Тема включится сама"), tr("Новогодняя ждёт песен про Новый год"), Glow.pink)
-                    row("wand.and.stars", tr("Придумайте свою"), tr("Опишите её словами, нужен ключ ИИ"), Glow.violet)
-                    row("slider.horizontal.3", tr("Меняйте вручную"), tr("Снег, шапки, цвета и количество"), Glow.blue)
-                }
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            Headline(text: tr("Караоке *в вашем стиле*")).padding(.top, 54)
+            preview.modifier(Rise(turn: 2)).padding(.top, 130)
+            Choice(titles: Look.allCases.map { $0.title }, chosen: Look.allCases.firstIndex(of: look) ?? 0) { n in
+                withAnimation(.easeInOut(duration: 0.45)) { look = Look.allCases[n] }
             }
-            .padding(.top, 22)
-            Text(tr("Всё это в настройках: «Темы караоке» и «Текст песни»")).sub(13).padding(.top, 14)
+            .modifier(Rise(turn: 4)).padding(.top, 380)
+            VStack(spacing: 0) {
+                row(1, tr("Откройте текст"), tr("Кнопка TT на островке"))
+                row(2, tr("Тема включится сама"), tr("Новогодняя ждёт песен про Новый год"))
+                row(3, tr("Придумайте свою"), tr("Опишите её словами, нужен ключ ИИ"))
+                row(4, tr("Меняйте вручную"), tr("Снег, шапки, цвета и количество"))
+            }
+            .frame(width: 302).padding(.top, 126).padding(.leading, 372)
+            Text(tr("Всё это в настройках: «Темы караоке» и «Текст песни»")).font(serif(13.5, italic: true)).foregroundColor(Glow.text)
+                .modifier(Rise(turn: 7)).padding(.top, 424)
         }
+        .padding(.leading, 48)
+        .onReceive(beat) { _ in if !Welcome.still { line = (line + 1) % max(sample.lines.count, 1) } }
     }
 
     private var preview: some View {
@@ -772,113 +932,99 @@ private struct KaraokePage: View {
             LinearGradient(colors: look.back, startPoint: .topLeading, endPoint: .bottomTrailing)
             if !t.particles.isEmpty, t.layer == .below { ParticlesView(theme: t, running: true) }
             DecorationsView(theme: t)
-            LinesView(lines: sample.lines, current: sample.current, style: LineStyle(
+            LinesView(lines: sample.lines, current: line, style: LineStyle(
                 theme: t, fontSize: 19, centered: false, synced: true, colors: [rgb(t.textColor) ?? white], current: nil,
                 past: 0.4, next: 0.55, glow: 0.5, glowColor: rgb(t.glowColor), edge: 0)) { _ in }
             if t.groundSnow > 0 { GroundSnow(amount: t.groundSnow).fill(SnowColor.fill) }
             if !t.particles.isEmpty, t.layer == .above { ParticlesView(theme: t, running: true) }
         }
-        .id(look)
-        .frame(width: 330, height: 226)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.14)))
+        .id(look).transition(.opacity)
+        .frame(width: 340, height: 240).clipShape(RoundedRectangle(cornerRadius: 3))
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    private func choice(_ l: Look) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.25)) { look = l } } label: {
-            Text(l.title).font(.system(size: 13, weight: .medium)).foregroundColor(.white).lineLimit(1).frame(width: 108, height: 27)
-                .background(Color.white.opacity(l == look ? 0.17 : 0)).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(l == look ? .isSelected : [])
-    }
-
-    private func row(_ symbol: String, _ name: String, _ what: String, _ color: Color) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundColor(color)
-                .frame(width: 36, height: 36).background(color.opacity(0.17)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 14, weight: .semibold)).foregroundColor(.white).lineLimit(1)
-                Text(what).sub(12).lineLimit(1).minimumScaleFactor(0.85)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12).frame(width: 312, height: 60).panel()
+    private func row(_ n: Int, _ name: String, _ what: String) -> some View {
+        Item(n: n, name: name, why: what, size: 17) { EmptyView() }.frame(height: 64)
     }
 }
+
+// MARK: 5. Permissions
 
 private struct AccessPage: View {
     @ObservedObject var w: Welcome
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(tr("Что разрешить")).title(30).padding(.top, 50)
-            Text(tr("Решать вам. Это можно сделать и позже")).sub(15).padding(.top, 6)
-            VStack(spacing: 9) {
-                row(.keys, "keyboard.fill", tr("Клавиатура"), w.granted.contains(.keys) ? tr("Вибрация при нажатии клавиш") : tr("Вибрация при нажатии клавиш. Aitore перезапустится"), Glow.orange)
-                row(.voice, "mic.fill", tr("Микрофон и речь"), tr("Голосовые команды, только по кнопке"), Glow.pink)
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            Headline(text: tr("Что *разрешить*"), size: 48).padding(.top, 52)
+            Text(tr("Решать вам. Это можно сделать и позже")).font(serif(16, italic: true)).foregroundColor(Glow.text).modifier(Rise(turn: 1.5)).padding(.top, 118)
+            VStack(spacing: 0) {
+                row(1, .keys, tr("Клавиатура"), w.granted.contains(.keys) ? tr("Вибрация при нажатии клавиш") : tr("Вибрация при нажатии клавиш. Aitore перезапустится"))
+                row(2, .voice, tr("Микрофон и речь"), tr("Голосовые команды, только по кнопке"))
                 if Spectrum.supported {
-                    row(.sound, "waveform", tr("Звук плеера"), w.soundHint ? tr("Откройте Spotify или Музыку и нажмите ещё раз") : tr("Эквалайзер в такт музыке"), Glow.violet)
+                    row(3, .sound, tr("Звук плеера"), w.soundHint ? tr("Откройте Spotify или Музыку и нажмите ещё раз") : tr("Эквалайзер в такт музыке"))
                 }
-                row(.music, "play.fill", tr("Spotify и Музыка"), tr("Управление песнями с островка"), Glow.blue)
+                row(Spectrum.supported ? 4 : 3, .music, tr("Spotify и Музыка"), tr("Управление песнями с островка"))
             }
-            .padding(.top, 24)
+            .padding(.top, 160)
         }
+        .padding(.horizontal, 48)
     }
 
-    private func row(_ a: Welcome.Access, _ symbol: String, _ name: String, _ why: String, _ color: Color) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundColor(color)
-                .frame(width: 38, height: 38).background(color.opacity(0.17)).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.system(size: 14.5, weight: .semibold)).foregroundColor(.white)
-                Text(why).sub(12.5).lineLimit(1)
-            }
-            Spacer()
+    private func row(_ n: Int, _ a: Welcome.Access, _ name: String, _ why: String) -> some View {
+        Item(n: n, name: name, why: why) {
             if w.granted.contains(a) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 21)).foregroundColor(Glow.green)
-                    .accessibilityLabel(tr("Разрешено")).transition(.scale(scale: 0.5).combined(with: .opacity))
+                HStack(spacing: 9) { Tick(); Text(tr("Разрешено")).font(serif(15, italic: true)).foregroundColor(Glow.text) }.transition(.opacity)
             } else if a == .music {
-                Text(tr("macOS спросит сама")).sub(12.5)
+                Text(tr("macOS спросит сама")).font(serif(15, italic: true)).foregroundColor(Glow.text)
             } else {
                 Button(tr("Разрешить")) { w.allow(a) }.buttonStyle(SoftButton())
             }
         }
-        .padding(.horizontal, 14).frame(width: 580, height: 62).panel()
+        .frame(height: 64)
     }
 }
 
-// MARK: 4. Spotify
+// MARK: 6. Spotify
 
 private struct PassPage: View {
     @ObservedObject var w: Welcome
+    @State private var here = Welcome.still
+    @State private var float = false
 
     var body: some View {
-        ZStack(alignment: .top) {
-            pass.rotationEffect(.degrees(-4)).padding(.top, 76)
-            Text(tr("Ваш пропуск в Spotify")).title(32, -0.5).padding(.top, 243)
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            // Turns over into its place, then sways a little
+            pass.scaleEffect(x: here ? 1 : 0.02, y: here ? 1 : 0.85).opacity(here ? 1 : 0)
+                .rotationEffect(.degrees(float ? 6 : 3)).offset(y: float ? -6 : 4)
+                .padding(.top, 176).padding(.leading, 432)
+                .onAppear {
+                    withAnimation(.spring(response: 0.9, dampingFraction: 0.7).delay(0.15)) { here = true }
+                    if !Welcome.still { withAnimation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true)) { float = true } }
+                }
+            Headline(text: tr("Ваш пропуск *в Spotify*"), size: 48).padding(.top, 62)
             Text(tr("Spotify просит об этом небольшие приложения.\nС Client ID Aitore найдёт музыку по вашему голосу."))
-                .sub(16).lineSpacing(5).multilineTextAlignment(.center).padding(.top, 294)
-            HStack(spacing: 34) {
-                if w.loggedIn {
-                    Done(text: tr("Вход выполнен"))
-                } else {
-                    fact("checkmark", tr("Один раз")); fact("clock", tr("Пара минут")); fact("lock.fill", tr("Видите только вы"))
+                .sub(16).lineSpacing(6).fixedSize().modifier(Rise(turn: 3)).padding(.top, 150)
+            Group {
+                if w.loggedIn { Done(text: tr("Вход выполнен")) } else {
+                    VStack(alignment: .leading, spacing: 9) {
+                        fact(5, tr("Один раз")); fact(6, tr("Пара минут")); fact(7, tr("Видите только вы"))
+                    }
                 }
             }
-            .padding(.top, 364)
-            Text(tr("Островок и караоке работают и без него")).sub(14).padding(.top, 407)
+            .padding(.top, 232)
+            Text(tr("Островок и караоке работают и без него")).font(serif(15, italic: true)).foregroundColor(Glow.text).modifier(Rise(turn: 9)).padding(.top, 372)
         }
+        .padding(.leading, 48)
     }
 
-    private func fact(_ symbol: String, _ text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).foregroundColor(Color(red: 1, green: 0.62, blue: 0.56))
-            Text(text).foregroundColor(.white)
+    private func fact(_ turn: Double, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            Rectangle().fill(Glow.coral).frame(width: 18, height: 1)
+            Text(text).font(serif(18)).foregroundColor(Glow.cream)
         }
-        .font(.system(size: 15, weight: .medium))
+        .modifier(Rise(turn: turn))
     }
 
     private var pass: some View {
@@ -904,8 +1050,8 @@ private struct PassPage: View {
 private struct Done: View {
     let text: String
     var body: some View {
-        HStack(spacing: 7) { Image(systemName: "checkmark.circle.fill"); Text(text) }
-            .font(.system(size: 14, weight: .semibold)).foregroundColor(Glow.green)
+        HStack(spacing: 7) { Tick(); Text(text) }
+            .font(serif(15, italic: true)).foregroundColor(Glow.cream)
     }
 }
 
@@ -913,9 +1059,9 @@ private struct GuidePage: View {
     @ObservedObject var w: Welcome
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(tr("Как получить Client ID")).title(28).padding(.top, 46)
-            VStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 0) {
+            Headline(text: tr("Как получить *Client ID*"), size: 40).padding(.top, 54)
+            VStack(spacing: 0) {
                 row(1, tr("Войдите на сайт Spotify")) {
                     Button(tr("Открыть сайт")) { w.openPage("https://developer.spotify.com/dashboard") }.buttonStyle(SoftButton())
                 }
@@ -930,71 +1076,64 @@ private struct GuidePage: View {
                     Button(tr("Войти")) { w.login() }.buttonStyle(SoftButton()).disabled(w.clientID.isEmpty || w.loggedIn)
                 }
             }
-            .padding(.top, 20)
+            .padding(.top, 14)
             Group {
                 if w.loggedIn { Done(text: tr("Вход выполнен")) }
-                else if let e = w.loginError { Text(tr("Не получилось: %@", e)).font(.system(size: 13, weight: .medium)).foregroundColor(Glow.pink) }
-                else if w.loginAsked { Text(tr("Подтвердите вход в браузере")).font(.system(size: 13, weight: .medium)).foregroundColor(.white) }
+                else if let e = w.loginError { Text(tr("Не получилось: %@", e)).font(serif(14)).foregroundColor(Glow.pink) }
+                else if w.loginAsked { Text(tr("Подтвердите вход в браузере")).font(serif(14)).foregroundColor(Glow.cream) }
                 else { Text(" ") }
             }
-            .lineLimit(1).frame(width: 640, height: 20).padding(.top, 13)
-            Text(tr("Spotify требует, чтобы у владельца приложения был Premium")).sub(12).padding(.top, 5)
+            .lineLimit(1).frame(height: 20).padding(.top, 8)
+            Text(tr("Spotify требует, чтобы у владельца приложения был Premium")).font(serif(13, italic: true)).foregroundColor(Glow.text).padding(.top, 5)
         }
+        .frame(width: 664, alignment: .leading)
     }
 
     private func row<V: View>(_ n: Int, _ text: String, @ViewBuilder _ control: () -> V) -> some View {
-        HStack(spacing: 10) {
-            Text("\(n)").font(.system(size: 13, weight: .bold)).foregroundColor(Glow.ink)
-                .frame(width: 24, height: 24).background(Glow.button).clipShape(Circle()).padding(.trailing, 4)
-            Text(text).font(.system(size: 14, weight: .medium)).foregroundColor(.white).lineLimit(1)
-            Spacer(minLength: 8)
-            control()
-        }
-        .padding(.horizontal, 14).frame(width: 640, height: 48).panel(12)
+        let buttons = control()
+        return Item(n: n, name: text, size: 16.5) { HStack(alignment: .firstTextBaseline, spacing: 16) { buttons } }.frame(height: 50)
     }
 }
 
-// MARK: 5. The smart assistant
+// MARK: 7. The smart assistant
 
 private struct BrainPage: View {
     @ObservedObject var w: Welcome
 
     var body: some View {
-        ZStack(alignment: .top) {
-            VStack(spacing: 12) {
-                bubble(tr("Поставь что-нибудь бодрое"), .white, AnyView(Color.white.opacity(0.13))).frame(width: 330, alignment: .trailing)
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles").font(.system(size: 22, weight: .medium)).foregroundColor(Glow.orange)
-                    bubble(tr("Включаю!"), Glow.ink, AnyView(Glow.button))
-                }
-                .frame(width: 330, alignment: .leading)
-            }
-            .padding(.top, 104).accessibilityHidden(true)
-            Text(tr("Умный помощник")).title(32, -0.5).padding(.top, 229)
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            Headline(text: tr("Умный *помощник*"), size: 48).padding(.top, 62)
             Text(tr("С ключом Aitore понимает просьбы своими словами.\nКлюч OpenRouter бесплатный, и он не обязателен."))
-                .sub(16).lineSpacing(5).multilineTextAlignment(.center).padding(.top, 280)
-            HStack(spacing: 8) {
+                .sub(16).lineSpacing(6).fixedSize().modifier(Rise(turn: 3)).padding(.top, 140)
+            // A question and, after a moment, the answer
+            VStack(spacing: 10) {
+                bubble(tr("Поставь что-нибудь бодрое"), Glow.cream, Color.white.opacity(0.13)).modifier(Rise(turn: 6)).frame(maxWidth: .infinity, alignment: .trailing)
+                bubble(tr("Включаю!"), Glow.back, Glow.cream).modifier(Rise(turn: 14)).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: 340).padding(.top, 220).accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: 22) {
                 SecureField(w.brainOn ? tr("Ключ сохранён") : tr("sk-or-… или sk-ant-…"), text: $w.secret).field(270)
                 Button(w.secret.isEmpty ? tr("Вставить") : tr("Сохранить")) { w.secret.isEmpty ? w.pasteSecret() : w.saveSecret(w.secret) }.buttonStyle(SoftButton())
                 Button(tr("Получить ключ")) { w.openPage("https://openrouter.ai/keys") }.buttonStyle(SoftButton())
             }
-            .padding(.top, 352)
+            .modifier(Rise(turn: 5)).padding(.top, 338)
             Group {
-                if !w.brainStatus.isEmpty { Text(w.brainStatus).font(.system(size: 13, weight: .medium)).foregroundColor(Glow.pink) }
+                if !w.brainStatus.isEmpty { Text(w.brainStatus).font(serif(14)).foregroundColor(Glow.pink) }
                 else if w.brainOn { Done(text: tr("Помощник включён")) }
-                else { Text(tr("Ключ хранится в связке ключей macOS")).sub(13) }
+                else { Text(tr("Ключ хранится в связке ключей macOS")).font(serif(14, italic: true)).foregroundColor(Glow.text) }
             }
-            .padding(.top, 397)
+            .padding(.top, 388)
         }
+        .padding(.leading, 48)
     }
 
-    private func bubble(_ text: String, _ color: Color, _ back: AnyView) -> some View {
-        Text(text).font(.system(size: 15, weight: .medium)).foregroundColor(color).padding(.horizontal, 16).padding(.vertical, 10)
-            .background(back).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+    private func bubble(_ text: String, _ color: Color, _ back: Color) -> some View {
+        Text(text).font(serif(16)).foregroundColor(color).padding(.horizontal, 17).padding(.vertical, 9).background(Capsule().fill(back))
     }
 }
 
-// MARK: 6. Done
+// MARK: 8. Done
 
 private struct DonePage: View {
     @ObservedObject var w: Welcome
@@ -1011,17 +1150,17 @@ private struct DonePage: View {
             .overlay(IslandShape(radius: 13).stroke(Glow.line, lineWidth: 1.5)).shadow(color: Glow.pink.opacity(0.7), radius: 9)
             .accessibilityHidden(true)
             Pointing().padding(.top, 54)
-            Text(tr("Готово")).title(40, -0.8).padding(.top, 196)
-            Text(tr("Попробуйте сами: наведите мышь на вырез")).font(.system(size: 18, weight: .medium)).foregroundColor(.white).padding(.top, 254)
-            Text(tr("Островок появляется, когда играет музыка")).sub(14).padding(.top, 284)
+            Headline(text: tr("*Готово*"), size: 58).padding(.top, 180)
+            Text(tr("Попробуйте сами: наведите мышь на вырез")).font(serif(19)).foregroundColor(Glow.cream).modifier(Rise(turn: 3)).padding(.top, 262)
+            Text(tr("Островок появляется, когда играет музыка")).font(serif(15, italic: true)).foregroundColor(Glow.text).modifier(Rise(turn: 4)).padding(.top, 294)
             if Startup.supported {
                 HStack {
-                    Text(tr("Открывать при входе в систему")).font(.system(size: 14.5, weight: .medium)).foregroundColor(.white)
+                    Text(tr("Открывать при входе в систему")).font(serif(16)).foregroundColor(Glow.cream)
                     Spacer()
-                    Toggle("", isOn: Binding(get: { w.startup }, set: { w.setStartup($0) })).toggleStyle(.switch).labelsHidden().tint(Glow.pink)
+                    Toggle("", isOn: Binding(get: { w.startup }, set: { w.setStartup($0) })).toggleStyle(.switch).labelsHidden().tint(Glow.coral)
                         .accessibilityLabel(tr("Открывать при входе в систему"))
                 }
-                .padding(.horizontal, 18).frame(width: 360, height: 52).panel().padding(.top, 344)
+                .frame(width: 330, height: 52).modifier(Rise(turn: 6)).padding(.top, 346)
             }
         }
     }
