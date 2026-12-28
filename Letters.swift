@@ -8,10 +8,11 @@ import CoreText
 // cached: a line is measured once per size, and only colours change while a song plays.
 
 /// The font of the words in the karaoke, on the lock screen and in the island: one for the whole song,
-/// chosen by hand or by the genre of the artist. All of them come with macOS
+/// chosen by hand or by the genre of the artist. All but the first come with macOS
 enum SongFont {
     static let usual = "", byGenre = "genre"
     static let all: [(name: String, title: String)] = [
+        ("AitorePixel-Regular", "Aitore Pixel"),     // our own, drawn by tools/make-pixel-font.py
         ("Futura-Bold", "Futura"), ("AvenirNext-Medium", "Avenir Next"), ("GillSans-Bold", "Gill Sans"), ("DINAlternate-Bold", "DIN"),
         ("DINCondensed-Bold", "DIN Condensed"), ("Impact", "Impact"), ("Phosphate-Solid", "Phosphate"), ("Menlo-Bold", "Menlo"),
         ("AmericanTypewriter-Bold", "American Typewriter"), ("Rockwell-Bold", "Rockwell"), ("Didot-Bold", "Didot"), ("PTSerif-Bold", "PT Serif"),
@@ -22,6 +23,7 @@ enum SongFont {
 
     /// The first fitting word decides, so the narrow genres come before the wide ones
     private static let genres: [(words: [String], name: String)] = [
+        (["video game", "chiptune", "8-bit"], "AitorePixel-Regular"),
         (["hip-hop", "hip hop", "rap", "trap"], "DINCondensed-Bold"),
         (["metal", "hardcore"], "Phosphate-Solid"),
         (["indie", "alternative", "folk", "singer", "acoustic", "chanson"], "AmericanTypewriter-Bold"),

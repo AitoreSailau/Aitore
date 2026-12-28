@@ -26,15 +26,13 @@ final class LockPrefs: ObservableObject {
     @Published var clock = d.object(forKey: "lockClock") as? Bool ?? true { didSet { Self.d.set(clock, forKey: "lockClock") } }
     /// Cover the place of the password too, until the mouse or a key is touched
     @Published var coverPassword = d.object(forKey: "lockCoverPassword") as? Bool ?? true { didSet { Self.d.set(coverPassword, forKey: "lockCoverPassword") } }
-    /// The covers of the songs before and after beside the current one
-    @Published var carousel = d.object(forKey: "lockCarousel") as? Bool ?? true { didSet { Self.d.set(carousel, forKey: "lockCarousel") } }
     /// Buttons, the bar and the lines answer to the mouse
     @Published var controls = d.object(forKey: "lockControls") as? Bool ?? true { didSet { Self.d.set(controls, forKey: "lockControls") } }
     @Published var keepAwake = d.bool(forKey: "lockKeepAwake") { didSet { Self.d.set(keepAwake, forKey: "lockKeepAwake") } }
 
     func reset() {
         onlyPlaying = true; background = .blur; dim = 0.35; lyrics = true; fontSize = 34
-        clock = true; coverPassword = true; keepAwake = false; carousel = true; controls = true
+        clock = true; coverPassword = true; keepAwake = false; controls = true
     }
 }
 
@@ -76,7 +74,7 @@ struct LockView: View {
                     .animation(.easeInOut(duration: 0.4), value: state.passwordOpen)
                 HStack(spacing: w * 0.05) {
                     // Alone it stands right above the password: a little smaller
-                    player(cover: min(w * 0.29, h * 0.46) * (withText ? 1 : 0.9), hasText: hasText, withText: withText)
+                    player(cover: min(w * 0.29, h * 0.46) * (withText ? 1 : 0.9), hasText: hasText)
                     if withText {
                         LinesView(lines: lyrics.lines, current: lyrics.current, style: style(theme), fixed: true) { line in
                             if lyrics.synced { spotify.seek(max(line.time + (look.toVoice ? SongMap.shared.shift : 0), 0)) }
@@ -141,11 +139,17 @@ struct LockView: View {
         }
     }
 
-    private func player(cover: CGFloat, hasText: Bool, withText: Bool) -> some View {
+    private func player(cover: CGFloat, hasText: Bool) -> some View {
         VStack(spacing: cover * 0.055) {
-            CoverRow(spotify: spotify, size: cover, row: prefs.carousel, tight: withText) {
-                if hasText { state.textHidden.toggle() }
+            Group {
+                if let img = spotify.artwork { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) }
+                else { ZStack { Color(white: 0.2); Image(systemName: "music.note").font(.system(size: cover * 0.3)).foregroundColor(.gray) } }
             }
+            .frame(width: cover, height: cover)
+            .clipShape(RoundedRectangle(cornerRadius: cover * 0.045, style: .continuous))
+            .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
+            .allowsHitTesting(false)
+            .overlay(Button { if hasText { state.textHidden.toggle() } } label: { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(spotify.title))
             .lockZone("cover")
             VStack(spacing: 4) {
                 Text(spotify.title.isEmpty ? tr("Название песни") : spotify.title)
@@ -191,46 +195,6 @@ struct LockView: View {
         return day.string(from: d)
     }
     private static let time: DateFormatter = { let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none; return f }()
-}
-
-/// The current cover with the ones before and after it, tilted, at its sides. A new song turns the row by one.
-struct CoverRow: View {
-    @ObservedObject var spotify: Player
-    let size: CGFloat
-    let row: Bool
-    let tight: Bool             // the lyrics stand beside it: the neighbours only peek out
-    var tap: () -> Void = {}
-
-    var body: some View {
-        let now = spotify.slot
-        let around = row ? spotify.covers.filter { $0.key != now && $0.value.image != nil && abs($0.key - now) <= 2 } : [:]
-        ZStack {
-            ForEach((Array(around.keys) + [now]).sorted(), id: \.self) { k in
-                let o = CGFloat(k - now), side: CGFloat = o < 0 ? -1 : 1, far = abs(o)
-                card(k == now ? spotify.artwork : around[k]?.image)
-                    .scaleEffect(far == 0 ? 1 : far == 1 ? 0.72 : 0.5)
-                    .rotation3DEffect(.degrees(far == 0 ? 0 : -32 * Double(side)), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-                    .offset(x: far == 0 ? 0 : side * size * (tight ? 0.27 : 0.72) * (far == 1 ? 1 : 1.25))
-                    .opacity(far == 0 ? 1 : far == 1 ? 0.65 : 0)
-                    .zIndex(3 - Double(far))
-                    .transition(.opacity)
-            }
-        }
-        .frame(width: size, height: size)
-        .animation(.spring(response: 0.6, dampingFraction: 0.8), value: now)
-        .allowsHitTesting(false)
-        .overlay(Button(action: tap) { Color.clear.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(spotify.title))
-    }
-
-    private func card(_ image: NSImage?) -> some View {
-        Group {
-            if let img = image { Image(nsImage: img).resizable().aspectRatio(contentMode: .fill) }
-            else { ZStack { Color(white: 0.2); Image(systemName: "music.note").font(.system(size: size * 0.3)).foregroundColor(.gray) } }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.045, style: .continuous))
-        .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-    }
 }
 
 /// Where the controls are, in the coordinates of the window: only there does it take the mouse
@@ -400,7 +364,6 @@ final class LockScreen {
     }
 
     private var followed: (Int, Bool)?
-    private var ahead: Int?             // the track whose next one was asked for
 
     private func sync() {
         let trial = trialEnds.map { $0 > Date() } ?? false
@@ -413,7 +376,6 @@ final class LockScreen {
                 followed = (spotify.trackKey, spotify.playing)
                 lyrics.follow(spotify, active: true)
             }
-            if prefs.carousel, ahead != spotify.trackKey { ahead = spotify.trackKey; spotify.lookAhead() }
             keepAwake(prefs.keepAwake && spotify.playing && !trial)
         } else if shown { hide() }
     }
@@ -445,7 +407,7 @@ final class LockScreen {
     private func hide() {
         shown = false
         trialEnds = nil
-        followed = nil; ahead = nil
+        followed = nil
         state.held = false; state.zones = [:]
         timer?.invalidate(); timer = nil
         lyrics.follow(spotify, active: false)
@@ -532,11 +494,6 @@ struct LockPage: View {
             Toggle(tr("Управлять музыкой мышью"), isOn: $prefs.controls)
             if prefs.controls {
                 Text(tr("Кнопки под обложкой, перемотка, нажатие на строку. Нажатие на обложку убирает и возвращает текст. Нажимать сможет любой, кто подойдёт к Mac."))
-                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Toggle(tr("Соседние обложки каруселью"), isOn: $prefs.carousel)
-            if prefs.carousel, !SpotifyAPI.queueAllowed {
-                Text(tr("Видны уже сыгравшие песни. Чтобы видеть и следующую, выйдите из Spotify в разделе «Голос» и войдите снова."))
                     .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Toggle(tr("Часы и дата"), isOn: $prefs.clock)

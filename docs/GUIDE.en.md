@@ -33,7 +33,7 @@ All settings: **Aitore icon → Settings…** Sections are on the left, and most
 | System Audio Recording | an equalizer that follows the real sound (macOS 14.2 and later) |
 | Microphone and Speech Recognition | voice commands |
 
-At the first launch, and once for everybody after the update to 2.1.1, Aitore shows a short welcome: what it can do, what is where, how to dress up the lyrics, which access it needs, how to connect Spotify and the smart assistant. Every step can be skipped, and you can open it again later: **Language → Show the welcome**.
+At the first launch, and once for everybody after the update to 2.2, Aitore shows a short welcome: what it can do, what is where, how to dress up the lyrics, which access it needs, how to connect Spotify and the smart assistant. Every step can be skipped, and you can open it again later: **Language → Show the welcome**.
 
 After that the app updates itself. It checks for a new version at launch and every 6 hours. A macOS notification tells you when it was updated, and a click on it opens the list of changes. Switch the notifications off in the Aitore menu: **Updates → Notify about updates**.
 
@@ -70,7 +70,7 @@ Open them with **TT**.
 - **Background:** mist, mountains, a ring, a waterfall or a mirrored wave made of dots, flowing colors or one color. The dotted ones can be combined, see “Background to the music” in the lyrics settings. Amount, speed and strength of everything can be set.
 - **The background listens to the music:** it follows the voice, without it the melody, and swells before the chorus. This needs System Audio Recording access. The strength of voice, bass and drums is under “How the background listens to the music”.
 - **Background opacity:** at 0% only the glowing text is left.
-- **Font of the lyrics:** choose one of 22 macOS fonts, or "To fit the genre", and Aitore picks it by the artist's genre: one for rap, another for rock. It works in the lyrics window, on the lock screen and in the island line.
+- **Font of the lyrics:** choose one of 23 fonts (among them Aitore Pixel, in the spirit of Minecraft), or "To fit the genre", and Aitore picks it by the artist's genre: one for rap, another for rock. It works in the lyrics window, on the lock screen and in the island line.
 - **Line offset** helps when the lyrics run early or late.
 
 On multicolored covers the lines become multicolored too. You can change this, the glow, the corners and the alignment in the Lyrics section.
@@ -108,10 +108,9 @@ When the Mac is locked (**⌃⌘Q**) and music plays, the cover and the lyrics a
 - **Your password works as usual.** Touch the mouse or a key, and a card with the password field appears at the bottom. Touch ID works too. The window takes no keys, and clicks only on its own buttons, cover, bar and lines.
 - **Mouse control:** back, pause and next are under the cover, and you can drag the bar to seek. Click a line to jump to it in the song, or scroll through the lyrics; they return to the current line by themselves.
 - **Click the cover** to hide the lyrics, click again to bring them back.
-- **Neighbouring covers** stand at the sides as a carousel. Songs already played are always shown, the next one only in Spotify and after [logging in](#logging-in-to-spotify). If you logged in before the carousel existed, log out and in again once: **Settings → Voice**.
 - **Background:** the blurred cover, a solid color or a gradient. Dimming makes the text easier to read.
 - **Glow, line colors and themes** are the same as in the lyrics window.
-- **What you can switch off:** “Control the music with the mouse”, “Neighbouring covers as a carousel”, “Lyrics on the right”, “Clock and date”. While mouse control is on, anyone at the Mac can use the buttons.
+- **What you can switch off:** “Control the music with the mouse”, “Lyrics on the right”, “Clock and date”. While mouse control is on, anyone at the Mac can use the buttons.
 - **Keep the display on** is off by default, because it uses more battery.
 
 To see it without locking the Mac: **Lock screen → Show full screen**.
