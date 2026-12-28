@@ -119,7 +119,7 @@ struct SupportPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(tr("Aitore бесплатный, и все функции открыты сразу. Если он вам нравится, можно поддержать его развитие. Спасибо!"))
-                .font(serif(16)).foregroundColor(Glow.cream).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 16) {
                 Card(title: "Boosty", subtitle: tr("Банковской картой.\nСумма любая."), link: Donation.boosty, copy: Donation.boosty, open: tr("Открыть"), symbol: "heart.fill",
                      ground: [rgb(0xFF8A4C), rgb(0xE0462F)], ink: [rgb(0xC93A1E), rgb(0x7A1D12)])

@@ -528,13 +528,12 @@ struct ThemesPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(tr("Темы украшают окно с текстом для подходящих песен. Опишите тему словами, ИИ её соберёт."))
-                .journalNote()
+                .font(.system(size: 11)).foregroundColor(.secondary)
             create
             list
             if let i = index { ThemeDetails(theme: binding(store.themes[i]), spotify: spotify, sample: sample) }
         }
         .frame(width: 540, alignment: .leading)
-        .journal()
     }
 
     /// By id, not by index: a field may still write after its theme was deleted
@@ -546,7 +545,7 @@ struct ThemesPage: View {
     private var create: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(tr("Например: для грустных песен дождь под текстом и синее свечение"), text: $editor.request)
-                .journalField()
+                .textFieldStyle(.roundedBorder)
             HStack {
                 Button(tr("Создать тему")) { editor.generate(changing: nil) }
                 if let i = index {
@@ -559,7 +558,7 @@ struct ThemesPage: View {
             }
             .disabled(editor.busy)
             if !editor.message.isEmpty {
-                Text(editor.message).journalNote().fixedSize(horizontal: false, vertical: true)
+                Text(editor.message).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -574,12 +573,12 @@ struct ThemesPage: View {
                         .labelsHidden()
                     Text((t.decorations.first?.emoji ?? t.particles.first { $0 != "*" } ?? "🎵") + "  " + t.displayName)
                     Spacer()
-                    Text(t.allSongs ? tr("для всех песен") : tr("слов: %@", String(t.keywords.count))).journalNote()
+                    Text(t.allSongs ? tr("для всех песен") : tr("слов: %@", String(t.keywords.count))).font(.system(size: 11)).foregroundColor(.secondary)
                     Button { store.themes.removeAll { $0.id == t.id } } label: { Image(systemName: "trash") }
-                        .buttonStyle(.plain).foregroundColor(Glow.text).help(tr("Удалить тему"))
+                        .buttonStyle(.plain).foregroundColor(.secondary).help(tr("Удалить тему"))
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Glow.cream.opacity(index.map { store.themes[$0].id } == t.id ? 0.1 : 0)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(index.map { store.themes[$0].id } == t.id ? 0.25 : 0)))
                 .contentShape(Rectangle())
                 .onTapGesture { editor.selected = t.id }
             }
@@ -597,7 +596,7 @@ struct ThemeDetails: View {
     @State private var saved = false
 
     private func row<V: View>(_ title: String, @ViewBuilder _ v: () -> V) -> some View {
-        HStack { Text(title).frame(width: 170, alignment: .leading); v() }
+        HStack { Text(title).frame(width: 150, alignment: .leading); v() }
     }
 
     private func words(_ path: WritableKeyPath<LyricsTheme, [String]>, separator: String,
@@ -629,32 +628,38 @@ struct ThemeDetails: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saved = false }
                 }
                 Text(saved ? tr("Сохранено ✓") : tr("Изменения сохраняются и сами"))
-                    .font(serif(13.5, italic: true)).foregroundColor(saved ? Glow.green : Glow.text)
+                    .font(.system(size: 11)).foregroundColor(saved ? .green : .secondary)
             }
             row(tr("Название")) { CommitField(value: theme.displayName) { theme.name = String($0.prefix(40)) }.id(theme.id + "name") }
             row(tr("Что летает")) { words(\.particles, separator: " ", LyricsTheme.cleanParticles).frame(width: 150) }
-            Text(tr("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.")).journalNote()
+            Text(tr("Эмодзи через пробел, * — мягкая снежинка. Пусто — ничего не летает.")).font(.system(size: 11)).foregroundColor(.secondary)
             row(tr("Движение")) {
-                JPicker(chosen: $theme.motion, items: LyricsTheme.Motion.allCases.map { ($0, $0.title) })
-                JPicker(chosen: $theme.layer, items: LyricsTheme.Layer.allCases.map { ($0, $0.title) })
+                Picker("", selection: $theme.motion) { ForEach(LyricsTheme.Motion.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
+                Picker("", selection: $theme.layer) { ForEach(LyricsTheme.Layer.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
             }
-            row(tr("Количество")) { JSlider(value: $theme.amount, in: 0...100).frame(width: 200) }
-            row(tr("Скорость")) { JSlider(value: $theme.speed, in: 0...100).frame(width: 200) }
-            row(tr("Размер")) { JSlider(value: $theme.size, in: 6...60).frame(width: 200) }
+            row(tr("Количество")) { Slider(value: $theme.amount, in: 0...100).frame(width: 200) }
+            row(tr("Скорость")) { Slider(value: $theme.speed, in: 0...100).frame(width: 200) }
+            row(tr("Размер")) { Slider(value: $theme.size, in: 6...60).frame(width: 200) }
             row(tr("Снег на тексте")) {
-                JPicker(chosen: $theme.textSnow, items: LyricsTheme.TextSnow.allCases.map { ($0, $0.title) })
-                if theme.textSnow != .none { JSlider(value: $theme.textSnowAmount, in: 5...100).frame(width: 150) }
+                Picker("", selection: $theme.textSnow) { ForEach(LyricsTheme.TextSnow.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .labelsHidden().frame(width: 150)
+                if theme.textSnow != .none { Slider(value: $theme.textSnowAmount, in: 5...100).frame(width: 150) }
             }
-            row(tr("Сугроб внизу")) { JSlider(value: $theme.groundSnow, in: 0...100).frame(width: 200) }
+            row(tr("Сугроб внизу")) { Slider(value: $theme.groundSnow, in: 0...100).frame(width: 200) }
             row(tr("Шапки на буквах")) {
-                JPicker(chosen: Binding(
+                Picker("", selection: Binding(
                     get: { theme.letterHat.isEmpty ? 0 : theme.letterHat == LyricsTheme.santa ? 1 : 2 },
-                    set: { theme.letterHat = ["", LyricsTheme.santa, "👑"][$0] }), items: [(0, tr("Нет")), (1, tr("Новогодние")), (2, tr("Свой эмодзи"))])
+                    set: { theme.letterHat = ["", LyricsTheme.santa, "👑"][$0] })) {
+                        Text(tr("Нет")).tag(0); Text(tr("Новогодние")).tag(1); Text(tr("Свой эмодзи")).tag(2)
+                    }
+                    .labelsHidden().frame(width: 150)
                 if !theme.letterHat.isEmpty {
                     if theme.letterHat != LyricsTheme.santa {
                         CommitField(value: theme.letterHat) { theme.letterHat = LyricsTheme.cleanHat($0) }.id(theme.id + "hat").frame(width: 50)
                     }
-                    JSlider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help(tr("Сколько букв"))
+                    Slider(value: $theme.letterHatAmount, in: 5...100).frame(width: 150).help(tr("Сколько букв"))
                 }
             }
             Toggle(tr("Шапка и снег в островке"), isOn: $theme.onIsland)
@@ -666,7 +671,7 @@ struct ThemeDetails: View {
             if !theme.allSongs {
                 row(tr("Слова песен")) { words(\.keywords, separator: ",", LyricsTheme.cleanKeywords) }
                 Text(tr("Тема включится, если слово есть в названии, альбоме или имени артиста либо часто встречается в тексте."))
-                    .journalNote().fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -680,7 +685,7 @@ struct CommitField: View {
     @FocusState private var focused: Bool
     var body: some View {
         TextField("", text: $text)
-            .journalField()
+            .textFieldStyle(.roundedBorder)
             .focused($focused)
             .onAppear { text = value }
             .onChange(of: value) { text = $0 }

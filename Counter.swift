@@ -71,8 +71,8 @@ final class CounterLine: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        label.font = Journal.font(13, italic: true)
-        label.textColor = Journal.muted
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 3.5
         dot.layer?.backgroundColor = NSColor.systemGreen.cgColor

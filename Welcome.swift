@@ -341,7 +341,7 @@ private final class WelcomeWindow: NSWindow {
 
 // MARK: - Look
 
-enum Glow {
+private enum Glow {
     static let orange = Color(red: 1, green: 0.70, blue: 0.49), pink = Color(red: 1, green: 0.49, blue: 0.58)
     static let violet = Color(red: 0.78, green: 0.48, blue: 0.94), blue = Color(red: 0.50, green: 0.64, blue: 1)
     static let text = Color(red: 0.76, green: 0.74, blue: 0.81)
@@ -364,7 +364,7 @@ enum Glow {
 }
 
 /// The face of a printed magazine; comes with macOS
-func serif(_ size: CGFloat, italic: Bool = false) -> Font { .custom(italic ? "PTSerif-Italic" : "PTSerif-Regular", fixedSize: size) }
+private func serif(_ size: CGFloat, italic: Bool = false) -> Font { .custom(italic ? "PTSerif-Italic" : "PTSerif-Regular", fixedSize: size) }
 
 private struct MainButton: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
@@ -383,7 +383,7 @@ private struct MainButton: ButtonStyle {
 }
 
 /// Underlined words; under the mouse the line is drawn anew
-struct SoftButton: ButtonStyle {
+private struct SoftButton: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View { Face(c: c) }
     private struct Face: View {
         let c: ButtonStyleConfiguration
@@ -428,7 +428,7 @@ private struct Rise: ViewModifier {
 }
 
 /// A title whose words appear out of a blur; *these words* are in italics
-struct Headline: View {
+private struct Headline: View {
     let text: String
     var size: CGFloat = 44
     @State private var here = Welcome.still
@@ -556,7 +556,7 @@ private struct Handwriting: View {
 }
 
 /// Words to choose from; the line slides to the chosen one
-struct Choice: View {
+private struct Choice: View {
     let titles: [String], chosen: Int
     let pick: (Int) -> Void
     @Namespace private var place
